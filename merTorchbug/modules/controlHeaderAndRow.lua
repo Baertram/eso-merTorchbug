@@ -328,21 +328,34 @@ local controlAndHeaderRowSetupData = {
                   return not controlTreeViewer.IsHidden()
               end,
               set = function(data, control)
-                  if controlTreeViewer.IsHidden and controlTreeViewer.IsHidden() then
+                  local funcNotFound = 0
+                  if controlTreeViewer.IsHidden then
+                      if controlTreeViewer.IsHidden() then
+                          controlTreeViewer.ShowInTree(control)
+                          return
+                      end
+                  else funcNotFound = funcNotFound + 1
+                  end
+
+                  if controlTreeViewer.IsInView then
+                      if not controlTreeViewer.IsInView(control) then
+                          controlTreeViewer.ShowInTree(control)
+                          return
+                      end
+                  else funcNotFound = funcNotFound + 1
+                  end
+                  if controlTreeViewer.GetLastRequestedControl then
+                      if controlTreeViewer.GetLastRequestedControl() ~= control then
+                          controlTreeViewer.ShowInTree(control)
+                          return
+                      end
+                  else funcNotFound = funcNotFound + 1
+                  end
+                  --First version of ControlTreeViewer without the needed API functions?
+                  if funcNotFound == 3 then
                       controlTreeViewer.ShowInTree(control)
                       return
                   end
-
-                  if controlTreeViewer.IsInView and not controlTreeViewer.IsInView(control) then
-                      controlTreeViewer.ShowInTree(control)
-                      return
-                  end
-
-                  if controlTreeViewer.GetLastRequestedControl and controlTreeViewer.GetLastRequestedControl() ~= control then
-                      controlTreeViewer.ShowInTree(control)
-                      return
-                  end
-
                   controlTreeViewer.Hide()
               end
             },
