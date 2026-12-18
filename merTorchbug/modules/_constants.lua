@@ -2,7 +2,7 @@ TBUG = {}
 local tbug = TBUG or SYSTEMS:GetSystem("merTorchbug")
 
 --Version and name of the AddOn
-tbug.version =  "1.78"
+tbug.version =  "1.79"
 tbug.name =     "merTorchbug"
 tbug.author =   "merlight, Baertram"
 
@@ -52,7 +52,7 @@ tbug.author =   "merlight, Baertram"
 
 -- [Working on]
 
---------------------------------------- Version 1.78 - DakJaniels/Baertram (last updated 2026-11-22)
+--------------------------------------- Version 1.79 - Baertram (last updated 2026-12-16)
 ---- [Added]
 
 ---- [Fixed]

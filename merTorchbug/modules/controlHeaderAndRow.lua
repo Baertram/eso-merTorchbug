@@ -27,8 +27,17 @@ tbug.tdBuildChildControls = nil
 local customKeysForInspectorRows = tbug.customKeysForInspectorRows
 local customKey__Object = customKeysForInspectorRows.object
 
+local controlTreeViewer--, controlTreeViewerTLC
+local controlOutline, controlOutline_IsControlOutlined, controlOutline_ToggleOutline
 
-
+local function updateLibraries()
+    controlTreeViewer = controlTreeViewer or ControlTreeViewer
+    --controlTreeViewerTLC = controlTreeViewerTLC or ControlTreeViewer_TLC
+    controlOutline    = controlOutline or ControlOutline
+    controlOutline_IsControlOutlined = controlOutline_IsControlOutlined or ControlOutline_IsControlOutlined
+    controlOutline_ToggleOutline = controlOutline_ToggleOutline or ControlOutline_ToggleOutline
+end
+updateLibraries()
 
 ------------------------------------------------------------------------------------------------------------------------
 -- Class locals for later usage below
@@ -57,6 +66,8 @@ end
 tbug.th = th
 
 local function td(prop)
+    updateLibraries()
+
     prop.typ = ROW_TYPE_PROPERTY
     prop.isHeader = false
     if not noHeader then
@@ -248,9 +259,6 @@ end
 
 
 
-
-
-
 ------------------------------------------------------------------------------------------------------------------------
 -- The normal (td) and header (th) row definitions for the insepctors
 --> name: the shown string in the inspector
@@ -295,13 +303,25 @@ local controlAndHeaderRowSetupData = {
             { rowType = "td", name = "parent", get = "GetParent", set = "SetParent", enum = "CT_names" },
             { rowType = "td", name = "owningWindow", get = "GetOwningWindow", enum = "CT_names" },
             { rowType = "td", name = "hidden", checkFunc = function(control) return isControl(control) end, get = "IsHidden", set = "SetHidden" },
-            { rowType = "td", name = "outline", checkFunc = function(control) return ControlOutline ~= nil and isControl(control) end,
+            { rowType = "td", name = "outline", checkFunc = function(control) return controlOutline ~= nil and isControl(control) end,
                 get = function(data, control)
-                    return ControlOutline_IsControlOutlined(control)
+                    return controlOutline_IsControlOutlined(control)
                 end,
                 set = function(data, control)
-                    ControlOutline_ToggleOutline(control)
+                    controlOutline_ToggleOutline(control)
                 end
+            },
+            { rowType = "td", name = "tree view", checkFunc = function(control) return controlTreeViewer ~= nil and isControl(control) end,
+              get = function(data, control)
+                  return not controlTreeViewer.IsHidden()
+              end,
+              set = function(data, control)
+                  if controlTreeViewer.IsHidden() then
+                      controlTreeViewer.ShowInTree(control)
+                  else
+                      controlTreeViewer.Hide()
+                  end
+              end
             },
         },
     },
