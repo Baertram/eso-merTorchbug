@@ -313,13 +313,31 @@ local controlAndHeaderRowSetupData = {
             },
             { rowType = "td", name = "tree view", checkFunc = function(control) return controlTreeViewer ~= nil and isControl(control) end,
               get = function(data, control)
-                  return not controlTreeViewer.IsHidden()
+                  if controlTreeViewer.GetLastRequestedControl then
+                      local lastRequestedControlAtControlTreeviewer = controlTreeViewer.GetLastRequestedControl()
+                      if lastRequestedControlAtControlTreeviewer == control then
+                          return not controlTreeViewer.IsHidden()
+                      else
+                          return false
+                      end
+                  else
+                      return not controlTreeViewer.IsHidden()
+                  end
               end,
               set = function(data, control)
-                  if controlTreeViewer.IsHidden() then
-                      controlTreeViewer.ShowInTree(control)
+                  if controlTreeViewer.GetLastRequestedControl then
+                      if controlTreeViewer.IsHidden() then
+                          controlTreeViewer.ShowInTree(control)
+                      else
+                          local lastRequestedControlAtControlTreeviewer = controlTreeViewer.GetLastRequestedControl()
+                          if lastRequestedControlAtControlTreeviewer ~= control then
+                              controlTreeViewer.ShowInTree(control)
+                          else
+                              controlTreeViewer.Hide()
+                          end
+                      end
                   else
-                      controlTreeViewer.Hide()
+                      controlTreeViewer.ShowInTree(control)
                   end
               end
             },
