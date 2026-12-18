@@ -35,6 +35,8 @@ local hideContextMenus = tbug.HideContextMenus
 local valueSlider_CancelThrottled = tbug.valueSlider_CancelThrottled
 local setLastRowClickedData = tbug.setLastRowClickedData
 
+local updateInspectorOptionalTools = tbug.UpdateInspectorOptionalTools
+
 ---------------------------------
 -- class ControlInspectorPanel --
 local classes = tbug.classes
@@ -66,6 +68,7 @@ end
 
 
 function ControlInspectorPanel:buildMasterList(libAsyncTask)
+    updateInspectorOptionalTools()
     --d("[tbug]ControlInspectorPanel:buildMasterList")
     local g_specialProperties = controlInspectorDataTypes.g_specialProperties
     local g_controlPropListRow = controlInspectorDataTypes.g_controlPropListRow

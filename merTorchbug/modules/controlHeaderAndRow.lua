@@ -30,14 +30,18 @@ local customKey__Object = customKeysForInspectorRows.object
 local controlTreeViewer--, controlTreeViewerTLC
 local controlOutline, controlOutline_IsControlOutlined, controlOutline_ToggleOutline
 
-local function updateLibraries()
+local updateOptionalToolsDone = false
+function tbug.UpdateInspectorOptionalTools()
+    if updateOptionalToolsDone then return end
+    --ControlTreeViewer
     controlTreeViewer = controlTreeViewer or ControlTreeViewer
-    --controlTreeViewerTLC = controlTreeViewerTLC or ControlTreeViewer_TLC
+    --ControlOutline
     controlOutline    = controlOutline or ControlOutline
     controlOutline_IsControlOutlined = controlOutline_IsControlOutlined or ControlOutline_IsControlOutlined
     controlOutline_ToggleOutline = controlOutline_ToggleOutline or ControlOutline_ToggleOutline
+
+    updateOptionalToolsDone = true
 end
-updateLibraries()
 
 ------------------------------------------------------------------------------------------------------------------------
 -- Class locals for later usage below
@@ -66,8 +70,6 @@ end
 tbug.th = th
 
 local function td(prop)
-    updateLibraries()
-
     prop.typ = ROW_TYPE_PROPERTY
     prop.isHeader = false
     if not noHeader then
@@ -313,32 +315,35 @@ local controlAndHeaderRowSetupData = {
             },
             { rowType = "td", name = "tree view", checkFunc = function(control) return controlTreeViewer ~= nil and isControl(control) end,
               get = function(data, control)
+                  if controlTreeViewer.IsInView then
+                      return ((controlTreeViewer.IsInView(control) or false) and not controlTreeViewer.IsHidden()) or false
+                  end
                   if controlTreeViewer.GetLastRequestedControl then
                       local lastRequestedControlAtControlTreeviewer = controlTreeViewer.GetLastRequestedControl()
                       if lastRequestedControlAtControlTreeviewer == control then
                           return not controlTreeViewer.IsHidden()
-                      else
-                          return false
                       end
-                  else
-                      return not controlTreeViewer.IsHidden()
+                      return false
                   end
+                  return not controlTreeViewer.IsHidden()
               end,
               set = function(data, control)
-                  if controlTreeViewer.GetLastRequestedControl then
-                      if controlTreeViewer.IsHidden() then
-                          controlTreeViewer.ShowInTree(control)
-                      else
-                          local lastRequestedControlAtControlTreeviewer = controlTreeViewer.GetLastRequestedControl()
-                          if lastRequestedControlAtControlTreeviewer ~= control then
-                              controlTreeViewer.ShowInTree(control)
-                          else
-                              controlTreeViewer.Hide()
-                          end
-                      end
-                  else
+                  if controlTreeViewer.IsHidden and controlTreeViewer.IsHidden() then
                       controlTreeViewer.ShowInTree(control)
+                      return
                   end
+
+                  if controlTreeViewer.IsInView and not controlTreeViewer.IsInView(control) then
+                      controlTreeViewer.ShowInTree(control)
+                      return
+                  end
+
+                  if controlTreeViewer.GetLastRequestedControl and controlTreeViewer.GetLastRequestedControl() ~= control then
+                      controlTreeViewer.ShowInTree(control)
+                      return
+                  end
+
+                  controlTreeViewer.Hide()
               end
             },
         },
