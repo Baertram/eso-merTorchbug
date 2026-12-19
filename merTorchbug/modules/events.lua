@@ -67,17 +67,24 @@ local l_globalprefixes = function(prefix)
 	return l_safeglobalnext,_G,nil
 end
 
---Add the possible events of the game (from _G table) to the eventsList
-for k,v in l_globalprefixes("EVENT_") do
-	if not blacklistedEventIds[v] and type(v)==numberType then
-        --Lookup the real eventname
-        local eventName = realESOEventNames[v] or k
-        lookupEventName[v]=eventName
-	end
-end
-setmetatable(tbug.Events.eventList,{__index = "-NO EVENT-"})
+local eventListInitialized = false
 
-lookupEventName = tbug.Events.eventList
+function tbug.EnsureEventListInitialized()
+    if eventListInitialized then
+        return lookupEventName
+    end
+    eventListInitialized = true
+    for k, v in l_globalprefixes("EVENT_") do
+        if not blacklistedEventIds[v] and type(v) == numberType then
+            local eventName = realESOEventNames[v] or k
+            lookupEventName[v] = eventName
+        end
+    end
+    setmetatable(tbEvents.eventList, { __index = "-NO EVENT-" })
+    lookupEventName = tbEvents.eventList
+    return lookupEventName
+end
+local ensureEventListInitialized = tbug.EnsureEventListInitialized
 
 --Build the reversed lookup table
 --[[
@@ -89,11 +96,12 @@ end
 ------------------------------------------------------------------------------------------------------------------------
 
 local function getEventsTrackerInspectorControl()
-    if eventsInspectorControl ~= nil then return eventsInspectorControl end
-    --Start the event tracking by registering all events
     globalInspector = globalInspector or tbug.getGlobalInspector()
-    if not globalInspector then return end
-    eventsInspectorControl = globalInspector.panels and globalInspector.panels.events and globalInspector.panels.events.control
+    if not globalInspector then return nil end
+    local eventsPanel = globalInspector.panels and globalInspector.panels.events
+    if eventsPanel and eventsPanel.control then
+        eventsInspectorControl = eventsPanel.control
+    end
     return eventsInspectorControl
 end
 tbEvents.getEventsTrackerInspectorControl = getEventsTrackerInspectorControl
@@ -106,10 +114,11 @@ local function scrollScrollBarToIndex(list, index, animateInstantly)
 end
 
 local function updateEventTrackerLines()
-    --Is the events panel currently visible?
-    local eventsPanel = globalInspector.panels.events
+    globalInspector = globalInspector or tbug.getGlobalInspector(true)
+    local eventsPanel = globalInspector and globalInspector.panels and globalInspector.panels.events
+    if not eventsPanel then return end
     local eventsPanelControl = eventsPanel.control
-    if not eventsPanel or (eventsPanel and eventsPanelControl and eventsPanelControl:IsHidden() == true) then return end
+    if eventsPanelControl and eventsPanelControl:IsHidden() == true then return end
 
     --Add the event to the masterlist of the outpt table
     -->Already called via eventsPanel:refreshData -> BuildMasterList
@@ -181,12 +190,10 @@ end
 local tbEvents_EventHandler = tbEvents.EventHandler
 
 function tbEvents.GetEventParamFields(eventId, eventName)
-    local eventParamFields = eventParamFieldsByName and eventName and eventParamFieldsByName[eventName]
-    --[[
-    if eventParamFields == nil and eventParamFieldsById ~= nil then
-        eventParamFields = eventParamFieldsById[eventId]
+    if eventParamFieldsByName == nil then
+        eventParamFieldsByName = tbug.eventParamFieldsByName or (tbug.InitEventParamFields and tbug.InitEventParamFields())
     end
-    ]]
+    local eventParamFields = eventParamFieldsByName and eventName and eventParamFieldsByName[eventName]
     return eventParamFields
 end
 
@@ -206,7 +213,7 @@ function tbug.UpdateEventsTrackingButton(selfVar)
 
     if tbEvents.IsEventTracking == true then
         eventsButton.toggleState = true
-        eventsButton:fitText("E", 12)
+        eventsButton:fitText("|c77FF77E|r", 12)
         eventsButton:setMouseOverBackgroundColor(0.8, 0.0, 0, 0.4)
         eventsButton.tooltipText = "Event tracking is |c00FF00Enabled|r.\nClick to disable EVENT tracking"
     else
@@ -238,6 +245,7 @@ function tbEvents.RegisterAllEvents(inspectorControl, override)
     --No need to register all events multiple times!
     if tbEvents.AreAllEventsRegistered == true then return end
 
+    ensureEventListInitialized()
     for id, _ in pairs(lookupEventName) do
         inspectorControl:RegisterForEvent(id, tbEvents_EventHandler)
     end
@@ -280,6 +288,7 @@ function tbEvents.RegisterSingleEvent(inspectorControl, eventId)
     if not inspectorControl then return end
     --Event tracking is not enabled?
     if not tbEvents.IsEventTracking == true then return end
+    ensureEventListInitialized()
     inspectorControl:RegisterForEvent(eventId, tbEvents_EventHandler)
 end
 local RegisterSingleEvent = tbEvents.RegisterSingleEvent
@@ -299,32 +308,33 @@ function tbug.StartEventTracking()
     tbEvents.IsEventTracking = true
     UpdateEventsTrackingButton(nil)
 
+    --Show the UI/activate the events tab first so deferred panel creation instantiates panels.events
+    tbug.slashCommandEvents()
+
     eventsInspectorControl = eventsInspectorControl or getEventsTrackerInspectorControl()
     if not eventsInspectorControl then
         tbEvents.IsEventTracking = false
+        UpdateEventsTrackingButton(nil)
         return
     end
     --Any included "only" to show?
     if #tbEvents.eventsTableIncluded > 0 then
         UnRegisterAllEvents(eventsInspectorControl, nil)
         for _, eventId in ipairs(tbEvents.eventsTableIncluded) do
-             RegisterSingleEvent(eventsInspectorControl, eventId)
+            RegisterSingleEvent(eventsInspectorControl, eventId)
         end
 
-    --Any excluded to "not" show?
+        --Any excluded to "not" show?
     elseif #tbEvents.eventsTableExcluded > 0 then
         RegisterAllEvents(eventsInspectorControl)
         for _, eventId in ipairs(tbEvents.eventsTableExcluded) do
-             UnRegisterSingleEvent(eventsInspectorControl, eventId)
+            UnRegisterSingleEvent(eventsInspectorControl, eventId)
         end
 
-    --Else: Register all events
+        --Else: Register all events
     else
         RegisterAllEvents(eventsInspectorControl)
     end
-
-    --Show the UI/activate the events tab
-    tbug.slashCommandEvents()
 end
 local startEventTracking = tbug.StartEventTracking
 

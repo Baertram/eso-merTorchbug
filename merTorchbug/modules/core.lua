@@ -84,12 +84,21 @@ end
 tbug.HideContextMenus = hideContextMenus
 
 local function hideLoadingSpinner(control, doHide)
-    if control and control.isGlobalInspector == true then
-        --d("[Tbug]hideLoadingSpinner - isGlobalInspector: true, doHide: " ..tos(doHide))
-        --Show the loading spinner at the global inspector
-        local globalInspector = tbug.getGlobalInspector()
-        if globalInspector ~= nil then
+    if not control then return end
+    if control.isGlobalInspector == true then
+        local globalInspector = tbug.getGlobalInspector(true)
+        if globalInspector ~= nil and globalInspector.UpdateLoadingState then
             globalInspector:UpdateLoadingState(doHide)
+        end
+    else
+        local inspectorWindows = tbug.inspectorWindows
+        if inspectorWindows ~= nil then
+            for _, inspector in pairs(inspectorWindows) do
+                if inspector and inspector.control == control and inspector.UpdateLoadingState then
+                    inspector:UpdateLoadingState(doHide)
+                    return
+                end
+            end
         end
     end
 end

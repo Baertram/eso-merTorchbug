@@ -29,6 +29,7 @@ local tableType = types.table
 local userDataType = types.userdata
 local structType = types.struct
 
+local l_displayName = GetDisplayName()
 
 local sessionStartTime = tbug.sessionStartTime
 local ADDON_MANAGER
@@ -72,6 +73,8 @@ local customKeysForInspectorRows = tbug.customKeysForInspectorRows
 local customKey__usedInScenes = customKeysForInspectorRows.usedInScenes
 
 local scrollListFunctionsToHookAndHideControls = tbug.scrollListFunctionsToHookAndHideControls
+
+local l_tbugGlobalInspector
 
 
 local tbug_glookup = tbug.glookup
@@ -923,7 +926,7 @@ local tbug_refreshInspectorPanel = tbug.refreshInspectorPanel
 function tbug.checkIfInspectorPanelIsShown(inspectorName, panelName)
     if tbug[inspectorName] then
         local panel = tbug_getInspectorPanel(inspectorName, panelName)
-        local panelCtrl = panel.control
+        local panelCtrl = panel and panel.control
         if panelCtrl and panelCtrl.IsHidden then
             return not panelCtrl:IsHidden()
         end
@@ -1253,6 +1256,7 @@ function tbug.slashCommand(args, searchValues)
     local data = tbug.dataForInspector
     local noDirectExecute = (data ~= nil and data.noDirectExecute) or false --do not execute the code but show it in the ScriptViewer e.g.
 
+    l_tbugGlobalInspector = l_tbugGlobalInspector or tbugGlobalInspector
     if args ~= "" then
         if tbug.doDebug then d("[tbug]slashCommand - " ..tos(args) .. ", searchValues: " ..tos(searchValues)) end
 
@@ -1288,17 +1292,28 @@ function tbug.slashCommand(args, searchValues)
                     searchData = buildSearchData(searchValues, 10) --10 milliseconds delay before search starts
                 end
 
-                --Call/show the global inspector
-                if tbugGlobalInspector and tbugGlobalInspector:IsHidden() then
-                    inspectResults(nil, nil, data, "_G", true, _G) -- Only call/create the global inspector, do no search. Will be done below at the "inspectorSelectTabByName" or "inspect results"
-                end
-                --Select the tab named in the slashcommand parameter
-                local tabIndexToShow = supportedGlobalInspectorArgsLookup[supportedGlobalInspectorArg]
+                local tabIndexToShow = supportedGlobalInspectorArgsLookup[argOne] or supportedGlobalInspectorArgsLookup[supportedGlobalInspectorArg]
                 if tbug.doDebug then d(">>tabIndexToShow: " ..tos(tabIndexToShow)) end
                 if tabIndexToShow ~= nil then
-                    if tbug.doDebug then d(">tbug_inspectorSelectTabByName") end
+                    local targetPanelData = panelNames[tabIndexToShow]
+                    local targetKey = targetPanelData and targetPanelData.key
+                    local needsFullGScan = (targetKey == "classes" or targetKey == "objects" or targetKey == "controls" or targetKey == "fonts" or targetKey == "functions" or targetKey == "constants")
+
+                    tbug_getGlobalInspector = tbug_getGlobalInspector or tbug.getGlobalInspector
+                    globalInspector = globalInspector or tbug_getGlobalInspector(false, tabIndexToShow)
+                    if globalInspector ~= nil then
+                        if needsFullGScan and not globalInspector._gScanCompleted and not globalInspector._gScanRunning then
+                            globalInspector:refresh()
+                        end
+                        globalInspector.control:SetHidden(false)
+                        globalInspector.control:BringWindowToTop()
+                    end
+                    if tbug.doDebug then d(">tbug_inspectorSelectTabByName (needsFullGScan=" .. tos(needsFullGScan) .. ")") end
                     tbug_inspectorSelectTabByName("globalInspector", supportedGlobalInspectorArg, tabIndexToShow, true, searchData, data)
                 else
+                    if l_tbugGlobalInspector and l_tbugGlobalInspector:IsHidden() then
+                        inspectResults(nil, nil, data, "_G", true, _G)
+                    end
                     if tbug.doDebug then d(">inspectResults1") end
                     inspectResults(nil, searchData, data, args, evalString(args)) --evalString uses pcall and returns boolean, table(nilable)
                 end
@@ -1324,15 +1339,15 @@ function tbug.slashCommand(args, searchValues)
                 inspectResults(specialInspectTabTitle, searchData, data, args, evalString(args)) --evalString uses pcall and returns boolean, table(nilable) (->where the table will be the ... at inspectResults) -- Passin dummy TBUG to inspect for a new ScriptsViewer open from SlashCommand/Keybind
             end
         end
-    elseif tbugGlobalInspector then
+    elseif l_tbugGlobalInspector then
         tbug.doOpenNewInspector = nil
 
-        if tbugGlobalInspector:IsHidden() then
+        if l_tbugGlobalInspector:IsHidden() then
             if tbug.doDebug then d(">show GlobalInspector") end
             inspectResults(nil, searchData, data, "_G", true, _G)
         else
             if tbug.doDebug then d(">hide GlobalInspector") end
-            tbugGlobalInspector:SetHidden(true)
+            l_tbugGlobalInspector:SetHidden(true)
         end
     end
 
@@ -1644,35 +1659,56 @@ function tbug.dumpConstants()
     tbug_getGlobalInspector = tbug_getGlobalInspector or tbug.getGlobalInspector
     globalInspector = globalInspector or tbug_getGlobalInspector()
     if not globalInspector then return end
-    local constants = globalInspector.panels.constants
-    if not constants then return end
-    local masterList = constants.masterList
-    if not masterList then return end
-    local cntConstants, cntSIConstants = 0, 0
-    --No entries in the constants list yet? Create it by forcing the /tbug slash command to show the global inspector,
-    --and updating all variables
-    if #masterList == 0 then
-        tbug_slashCommand("Constants")
+
+    local function getConstantsList()
+        local constantsPanel = globalInspector.panels and globalInspector.panels.constants
+        if constantsPanel and constantsPanel.masterList and #constantsPanel.masterList > 0 then
+            return constantsPanel.masterList
+        end
+        if globalInspector.deferredMasterData and globalInspector.deferredMasterData.constants then
+            return globalInspector.deferredMasterData.constants
+        end
+        return constantsPanel and constantsPanel.masterList
     end
-    for idx, dataTable in ipairs(masterList) do
-        --Do not save the SI_ string constants to the same table
-        local data = dataTable.data
-        local key = data.key
-        if key ~= nil then
-            local value = data.value
-            if value ~= nil then
-                local tvIsNumber = (type(value) == numberType) or false
-                if tvIsNumber == true and string.match(key, '^SI_(.*)') ~= nil then
-                    merTorchbugSavedVars_Dumps[worldName][APIVersion]["SI_String_Constants"][key] = value
-                    cntSIConstants = cntSIConstants + 1
-                else
-                    merTorchbugSavedVars_Dumps[worldName][APIVersion]["Constants"][key] = value
-                    cntConstants = cntConstants + 1
+
+    local function executeDumpNow()
+        local targetList = getConstantsList()
+        if not targetList then return end
+        local cntConstants, cntSIConstants = 0, 0
+        for idx, dataTable in ipairs(targetList) do
+            local data = dataTable.data
+            local key = data.key
+            if key ~= nil then
+                local value = data.value
+                if value ~= nil then
+                    local tvIsNumber = (type(value) == numberType) or false
+                    if tvIsNumber == true and string.match(key, '^SI_(.*)') ~= nil then
+                        merTorchbugSavedVars_Dumps[worldName][APIVersion]["SI_String_Constants"][key] = value
+                        cntSIConstants = cntSIConstants + 1
+                    else
+                        merTorchbugSavedVars_Dumps[worldName][APIVersion]["Constants"][key] = value
+                        cntConstants = cntConstants + 1
+                    end
                 end
             end
         end
+        d(string.format("[merTorchbug]Dumped %s constants, and %s SI_ string constants to the SavedVariables!\nPlease reload the UI to save the data to the disk!", tos(cntConstants), tos(cntSIConstants)))
     end
-    d(string.format("[merTorchbug]Dumped %s constants, and %s SI_ string constants to the SavedVariables!\nPlease reload the UI to save the data to the disk!", tos(cntConstants), tos(cntSIConstants)))
+
+    local currentList = getConstantsList()
+    if not currentList or #currentList == 0 then
+        tbug_slashCommand("Constants")
+        if LibAsync ~= nil and not globalInspector._gScanCompleted then
+            local waitTask = LibAsync:Create("TBug_DumpConstants_Wait")
+            waitTask:WaitUntil(function()
+                return globalInspector._gScanCompleted == true
+            end):Then(function()
+                executeDumpNow()
+            end)
+            return
+        end
+    end
+    executeDumpNow()
 end
 local tbug_dumpConstants = tbug.dumpConstants
 
@@ -2019,7 +2055,7 @@ function tbug.refreshScenes()
                                                     or  (vf.actionLayerName ~= nil and "ACTION_LAYER-" .. tos(vf.actionLayerName))
                                                     or  (vf.__index ~= nil and (
                                                         (
-                                                            ( vf.__index == ZO_WindowSoundFragment and "WINDOW_SOUND" .. (sceneName ~= nil and "_SCENE-" .. sceneName) .. ((vf.showSoundId ~= nil and "_ShowSoundId-" .. tos(vf.showSoundId)) or (vf.hideSoundId ~= nil and "_HideSoundId-" .. tos(vf.hideSoundId))) )
+                                                            ( vf.__index == ZO_WindowSoundFragment and ("WINDOW_SOUND" .. (sceneName ~= nil and ("_SCENE-" .. tos(sceneName)) or "") .. ((vf.showSoundId ~= nil and ("_ShowSoundId-" .. tos(vf.showSoundId))) or (vf.hideSoundId ~= nil and ("_HideSoundId-" .. tos(vf.hideSoundId))) or "")) )
                                                             or ( vf.__index == ZO_TutorialTriggerFragment and "TUTORIAL_TRIGGER" .. ((vf.onShowTutorialTriggerType ~= nil and "_Type-" .. tos(vf.onShowTutorialTriggerType))) )
                                                             or ( vf.title ~= nil and "TITLE-" .. tos(vf.title) .. metaTableName )
                                                             or ( "METATABLE" .. metaTableName )
@@ -2067,10 +2103,11 @@ end
 
 
 function tbug.refreshAddOnsAndLibraries()
---d("[tbug]refreshAddOnsAndLibraries")
+    --d("[tbug]refreshAddOnsAndLibraries")
     --Update and refresh the libraries list
     tbug_UpdateAddOnsAndLibraries()
 
+    local gObjectsLookup = tbug.LookupTabs["_G"]
     tbug.LibrariesOutput = {}
     if LibStub then
         local lsLibs = LibStub.libs
@@ -2078,7 +2115,7 @@ function tbug.refreshAddOnsAndLibraries()
             for k,v in pairs(lsLibs) do
                 tbug.LibrariesOutput[k]=v
                 lookupTabLibrary[k] = true
-                local libraryTabName = tbug_glookup(v)
+                local libraryTabName = gObjectsLookup and rawget(gObjectsLookup, v)
                 if type(libraryTabName) == stringType then
                     lookupTabLibrary[libraryTabName] = true
                 end
@@ -2089,7 +2126,8 @@ function tbug.refreshAddOnsAndLibraries()
         for k,v in pairs(tbug.LibrariesData) do
             tbug.LibrariesOutput[k]=v.globalVar
             lookupTabLibrary[k] = true
-            local libraryTabName = (v.globalVarName ~= nil and v.globalVarName) or (tbug_glookup((v.globalVar ~= nil and v.globalVar) or v)) or nil
+            local lookupTarget = (v.globalVar ~= nil and v.globalVar) or v
+            local libraryTabName = (v.globalVarName ~= nil and v.globalVarName) or (gObjectsLookup and lookupTarget ~= nil and rawget(gObjectsLookup, lookupTarget)) or nil
             if type(libraryTabName) == stringType then
                 lookupTabLibrary[libraryTabName] = true
             end
@@ -2111,8 +2149,28 @@ function tbug.refreshScripts()
     end
 end
 
-function tbug.refreshSavedVariablesTable()
-    --Code taken from addon zgoo. All rights and thanks to the authors!
+local svScanRunning = false
+local svScanCompleted = false
+local svPendingCallbacks = {}
+
+function tbug.isSavedVariablesScanCompleted()
+    return svScanCompleted == true
+end
+
+function tbug.refreshSavedVariablesTable(onCompleteCallback, forceRefresh)
+    if type(onCompleteCallback) == functionType then
+        if svScanCompleted and not forceRefresh and not svScanRunning then
+            onCompleteCallback(tbug.SavedVariablesOutput)
+            return tbug.SavedVariablesOutput
+        end
+        svPendingCallbacks[#svPendingCallbacks + 1] = onCompleteCallback
+    end
+    if svScanRunning then
+        return tbug.SavedVariablesOutput
+    end
+
+    svScanRunning = true
+    svScanCompleted = false
     tbug.SavedVariablesOutput = {}
     tbug.SavedVariablesTabs = {}
     tbug.SavedVariablesObjectsTabs = {}
@@ -2128,39 +2186,36 @@ function tbug.refreshSavedVariablesTable()
     if tbug.addOnsLoaded ~= nil then
         for addonName, _ in pairs(tbug.addOnsLoaded) do
             local addonsSVTabFound = false
-
             for _, suffix in ipairs(svSuffix) do
                 if addonsSVTabFound == false then
                     local addSVTable = 0
-                    local possibeSVName = tos(addonName  .. suffix)
+                    local possibeSVName = tos(addonName .. suffix)
                     local possibeSVNameLower
                     local possibeSVNameUpper
-                    local possibleSVTable = _G[possibeSVName]
+                    local possibleSVTable = rawget(_G, possibeSVName)
                     if possibleSVTable ~= nil and type(possibleSVTable) == tableType then
                         addSVTable = 1
                     else
-                        possibeSVNameLower = tos(addonName  .. suffix:lower())
-                        possibleSVTable = _G[possibeSVNameLower]
+                        possibeSVNameLower = tos(addonName .. suffix:lower())
+                        possibleSVTable = rawget(_G, possibeSVNameLower)
                         if possibleSVTable ~= nil and type(possibleSVTable) == tableType then
                             addSVTable = 2
                         else
-                            possibeSVNameUpper = tos(addonName  .. suffix:upper())
-                            possibleSVTable = _G[possibeSVNameUpper]
+                            possibeSVNameUpper = tos(addonName .. suffix:upper())
+                            possibleSVTable = rawget(_G, possibeSVNameUpper)
                             if possibleSVTable ~= nil and type(possibleSVTable) == tableType then
                                 addSVTable = 3
-                            else
-
                             end
                         end
                     end
                     if addSVTable > 0 and possibleSVTable ~= nil then
                         addonsSVTabFound = true
                         if addSVTable == 1 and possibeSVName ~= nil then
-                            svOutput[possibeSVName] = rawget(_G, possibeSVName)
+                            svOutput[possibeSVName] = possibleSVTable
                         elseif addSVTable == 2 and possibeSVNameLower ~= nil then
-                            svOutput[possibeSVNameLower] = rawget(_G, possibeSVNameLower)
+                            svOutput[possibeSVNameLower] = possibleSVTable
                         elseif addSVTable == 3 and possibeSVNameUpper ~= nil then
-                            svOutput[possibeSVNameUpper] = rawget(_G, possibeSVNameUpper)
+                            svOutput[possibeSVNameUpper] = possibleSVTable
                         end
                     end
                 else
@@ -2170,31 +2225,58 @@ function tbug.refreshSavedVariablesTable()
         end
     end
 
-    --Then check all other global tables for the "Default"/"EU/NA Megaserver/PTS" subtable with a value "version = <number>"
-    for k, v in zo_insecureNext, _G do
+    local function finalizeSVScan()
+        for _, k in ipairs(specialAddonSVTableNames) do
+            svOutput[k] = rawget(_G, k)
+        end
+        for _, v in pairs(svOutput) do
+            svTabs[v] = true
+        end
+        svScanRunning = false
+        svScanCompleted = true
+        local callbacks = svPendingCallbacks
+        svPendingCallbacks = {}
+        for _, cb in ipairs(callbacks) do
+            cb(svOutput)
+        end
+    end
+
+    local function checkGlobalSVEntry(k, v)
         if svOutput[k] == nil and type(v) == tableType then
-            --"Default" entry
             if hasMember(rawget(v, "Default"), patternVersion, patternNumber, 4) then
                 svOutput[k] = v
             else
-                --EU/NA Megaserveror PTS
                 for _, serverName in ipairs(servers) do
                     if hasMember(rawget(v, serverName), patternVersion, patternNumber, 4) then
                         svOutput[k] = v
+                        break
                     end
                 end
             end
         end
     end
 
-    --Special tables not found before (not using ZO_SavedVariables wrapper e.g.)
-    for _, k in ipairs(specialAddonSVTableNames) do
-        svOutput[k] = rawget(_G, k)
-    end
-
-    for k, v in pairs(svOutput) do
-        --Lookup table where the found SV table is the key
-        svTabs[v] = true
+    if LibAsync ~= nil then
+        local activeGlobalInsp = tbug.getGlobalInspector and tbug.getGlobalInspector(true)
+        if activeGlobalInsp and activeGlobalInsp.UpdateLoadingState then
+            activeGlobalInsp:UpdateLoadingState(false)
+        end
+        local svTask = LibAsync:Create("TBug_Refresh_SavedVariables")
+        svTask:For(zo_insecureNext, _G):Do(function(k, v)
+            checkGlobalSVEntry(k, v)
+        end):Then(function()
+            finalizeSVScan()
+        end):Finally(function()
+            svScanRunning = false
+            if activeGlobalInsp and activeGlobalInsp.UpdateLoadingState then
+                activeGlobalInsp:UpdateLoadingState(true)
+            end
+        end)
+    else
+        for k, v in zo_insecureNext, _G do
+            checkGlobalSVEntry(k, v)
+        end
+        finalizeSVScan()
     end
 
     return svOutput
@@ -2214,7 +2296,7 @@ local function refreshAddOnsAndLibrariesAndSavedVariablesNow()
     --Update libs and AddOns
     tbug_refreshAddOnsAndLibraries()
     --Find and update global SavedVariable tables
-    tbug_refreshSavedVariablesTable()
+    --tbug_refreshSavedVariablesTable() --> 261219 Done on first usage not automatically!
 end
 
 local function onPlayerActivated(event)
@@ -2380,7 +2462,7 @@ local function slashCommands()
     end
 
     --Inspect the global TBUG variable
-    if GetDisplayName() == "@Baertram" then
+    if l_displayName == "@Baertram" or l_displayName == "@Baerkloppt" then
         SLASH_COMMANDS["/tbugt"]    = tbug_slashCommandTBUG
         if SLASH_COMMANDS["/tbt"] == nil then
             SLASH_COMMANDS["/tbt"]   = tbug_slashCommandTBUG
@@ -2391,11 +2473,6 @@ local function slashCommands()
             tbug.doDebug = not tbug.doDebug
         end
     end
-end
-
-local function loadDialogs()
-    --Regster custom merTorchbug dialogs, e.g. "Confirm before ..."
-    tbug.RegisterCustomDialogs()
 end
 
 local function loadKeybindings()
@@ -2480,8 +2557,7 @@ local function onAddOnLoaded(event, addOnName)
     --Load the slash commands
     slashCommands()
 
-    --load Dialogs
-    loadDialogs()
+    --Dialogs are registered lazily on first usage (via tbug.ensureDialogsLoaded)
 
     --Load keybindings
     loadKeybindings()
@@ -2489,10 +2565,8 @@ local function onAddOnLoaded(event, addOnName)
     --Load the Character data of the current account
     tbug.CharacterIdToName = loadCharacterDataOfAccount()
 
-    --If LibAsync is enabled: Prepare the lookup tables etc. for tbug already after addon load here
-    if LibAsync ~= nil then
-        tbug.doRefresh()
-    end
+    --Deferred _G scanning: doRefresh() will be called lazily when needed via glookup/glookupEnum
+    --This prevents CPU spike at addon load on consoles
 
     --Enable event tracking?
     tbug.AutomaticEventTrackingCheck()

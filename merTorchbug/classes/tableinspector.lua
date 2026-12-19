@@ -16,6 +16,8 @@ local tableType = types.table
 local userDataType = types.userdata
 local structType = types.struct
 
+local libAS = LibAsync
+
 local prefixForLeftKey = tbug.prefixForLeftKey
 
 local RT = tbug.RT
@@ -232,66 +234,72 @@ end
 
 
 function TableInspectorPanel:buildMasterList(libAsyncTask)
---d("[TBUG]TableInspectorPanel:buildMasterList")
-
     if self:buildMasterListSpecial() then
---d("<was building special!")
-        return
+        return false
     end
-
 
     local masterList = self.masterList
     local n = 0
-
     local subject = self.subject
-    --Add the _parentControl -> if you are at a __index invoked metatable control
-    -->adds the "__Object" name
     local _parentSubject = self._parentSubject
---tbug._selfTableInspector = self
+
     if _parentSubject ~= nil then
-        local rt = RT.GENERIC
-        --local controlName = pcall(invoke, _parentSubject, "GetName")
---d(">found __parentSubject: " ..tostring(controlName))
-        --if controlName then
-            local data = {key = customKey__Object, value = _parentSubject} --"__Object"
-            n = n + 1
-            masterList[n] = ZO_ScrollList_CreateDataEntry(rt, data)
-        --end
-    end
-
-    for k, v in zo_insecureNext , subject do --self.subject often is _G
-        local tv = type(v)
-        local rt = RT.GENERIC
-
-        if tv == userDataType and pcall(invoke, v, "GetFontInfo") then
-            rt = RT.FONT_OBJECT
-        end
-
-        local data = {key = k, value = v}
+        local data = {key = customKey__Object, value = _parentSubject}
         n = n + 1
-        masterList[n] = ZO_ScrollList_CreateDataEntry(rt, data)
+        masterList[n] = ZO_ScrollList_CreateDataEntry(RT.GENERIC, data)
     end
 
-    local mt = getmetatable(subject)
-    if mt then
-        local rt = RT.GENERIC
-        if rawequal(mt, rawget(mt, "__index")) then
-            -- metatable refers to itself, which is typical for class
-            -- tables containing methods => only insert the __index
-            local data = {key = "__index", value = mt, meta = mt}
-            n = n + 1
-            masterList[n] = ZO_ScrollList_CreateDataEntry(rt, data)
-        else
-            -- insert the whole metatable contents
-            for k, v in zo_insecureNext , mt do
-                local data = {key = k, value = v, meta = mt}
+    local function appendMetatableEntries()
+        local mt = getmetatable(subject)
+        if mt then
+            if rawequal(mt, rawget(mt, "__index")) then
+                local data = {key = "__index", value = mt, meta = mt}
                 n = n + 1
-                masterList[n] = ZO_ScrollList_CreateDataEntry(rt, data)
+                masterList[n] = ZO_ScrollList_CreateDataEntry(RT.GENERIC, data)
+            else
+                for k, v in zo_insecureNext, mt do
+                    local data = {key = k, value = v, meta = mt}
+                    n = n + 1
+                    masterList[n] = ZO_ScrollList_CreateDataEntry(RT.GENERIC, data)
+                end
             end
         end
+        tbug_truncate(masterList, n)
     end
 
-    tbug_truncate(masterList, n)
+    if libAS ~= nil then
+        local selfVar = self
+        local inspector = self.inspector
+        local windowName = (inspector and inspector.control and inspector.control:GetName()) or tostring(self.control:GetName())
+        local buildTask = libAS:Create("TBug_BuildTable_" .. windowName)
+        buildTask:For(zo_insecureNext, subject):Do(function(k, v)
+            local tv = type(v)
+            local rt = RT.GENERIC
+            if tv == userDataType and pcall(invoke, v, "GetFontInfo") then
+                rt = RT.FONT_OBJECT
+            end
+            local data = {key = k, value = v}
+            n = n + 1
+            masterList[n] = ZO_ScrollList_CreateDataEntry(rt, data)
+        end):Then(function()
+            appendMetatableEntries()
+            selfVar:finishAsyncRefresh(inspector)
+        end)
+        return true
+    else
+        for k, v in zo_insecureNext, subject do
+            local tv = type(v)
+            local rt = RT.GENERIC
+            if tv == userDataType and pcall(invoke, v, "GetFontInfo") then
+                rt = RT.FONT_OBJECT
+            end
+            local data = {key = k, value = v}
+            n = n + 1
+            masterList[n] = ZO_ScrollList_CreateDataEntry(rt, data)
+        end
+        appendMetatableEntries()
+        return false
+    end
 end
 
 
@@ -338,10 +346,10 @@ function TableInspectorPanel:buildMasterListSpecial()
         tbug.refreshScenes()
         if isScenes then
             self:bindMasterList(tbug.ScenesOutput, RT.SCENES_TABLE)
-            self:populateMasterList(editTable, RT.SCENES_TABLE)
+            self:populateMasterList(tbug.ScenesOutput, RT.SCENES_TABLE)
         elseif isFragments then
             self:bindMasterList(tbug.FragmentsOutput, RT.FRAGMENTS_TABLE)
-            self:populateMasterList(editTable, RT.FRAGMENTS_TABLE)
+            self:populateMasterList(tbug.FragmentsOutput, RT.FRAGMENTS_TABLE)
         end
     elseif (specialMasterListID and specialMasterListID == RT.LOCAL_STRING) or rawequal(editTable, _G.EsoStrings) then
         self:populateMasterList(editTable, RT.LOCAL_STRING)
@@ -375,14 +383,26 @@ function TableInspectorPanel:buildMasterListSpecial()
 end
 
 
+function TableInspectorPanel:isEventRecordSubject()
+    if self.specialMasterlistType == "EventsViewer" then
+        return true
+    end
+    local subject = self.subject
+    if type(subject) == tableType and subject._eventId ~= nil and subject._eventName ~= nil then
+        return true
+    end
+    return false
+end
+
 function TableInspectorPanel:canEditValue(data)
+    if self:isEventRecordSubject() then return false end
     local dataEntry = data.dataEntry
     if not dataEntry then return false end
     local typeId = dataEntry.typeId
     return typeId == RT.GENERIC
             or typeId == RT.LOCAL_STRING
             or typeId == RT.SOUND_STRING
-            --or typeId == RT.SCRIPTHISTORY_TABLE
+    --or typeId == RT.SCRIPTHISTORY_TABLE
 end
 
 
@@ -539,7 +559,12 @@ function TableInspectorPanel:initScrollList(control)
                 setupValueLookup(row.cVal, tv, v)
             end
         else
-            setupValueLookup(row.cVal, tv, v, row)
+            local rowTypeId = data.dataEntry and data.dataEntry.typeId
+            if rowTypeId == RT.SAVEDVARIABLES_TABLE then
+                setupValue(row.cVal, tv, v) --no ENUM lookup done!
+            else
+                setupValueLookup(row.cVal, tv, v, row)
+            end
 
             if rawequal(v, self.subject) then
                 if row.cKeyRight then
@@ -970,7 +995,7 @@ function TableInspectorPanel:onRowClicked(row, data, mouseButton, ctrl, alt, shi
             end
             self.editBox:LoseFocus()
             tbug_buildRowContextMenuData(self, row, data, true, mouseIsOverRightKey)
-        elseif MouseIsOver(row.cVal1)  then
+        elseif MouseIsOver(row.cVal) then
             if sliderCtrl ~= nil then
                 --sliderCtrl.panel:valueSliderCancel(sliderCtrl)
                 valueSlider_CancelThrottled(sliderCtrl, 50)

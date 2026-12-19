@@ -529,10 +529,14 @@
 				<Button name="$(parent)EventsButton" inherits="tbugTextButton" tier="LOW" layer="CONTROLS" level="1">
 					<Anchor point="LEFT" relativeTo="$(parent)ToggleSizeButton" offsetX="-25" />
 				</Button>
+				<Label name="$(parent)AsyncLabel" font="TbugFontGameVerySmall" color="77FF77" text="Async" verticalAlignment="CENTER" horizontalAlignment="CENTER" tier="LOW" layer="CONTROLS" level="1" hidden="true">
+					<Dimensions y="20" />
+					<Anchor point="RIGHT" relativeTo="$(parent)EventsButton" relativePoint="LEFT" offsetX="-6" />
+				</Label>
 				<Label name="$(parent)Title" font="ZoFontGameSmall" verticalAlignment="CENTER" wrapMode="ELLIPSIS" tier="LOW" layer="CONTROLS" level="1">
 					<Dimensions y="20" />
 					<Anchor point="LEFT" relativeTo="$(parent)TitleBg" offsetX="30" />
-					<Anchor point="RIGHT" relativeTo="$(parent)EventsButton" relativePoint="LEFT" />
+					<Anchor point="RIGHT" relativeTo="$(parent)AsyncLabel" relativePoint="LEFT" offsetX="-4" />
 				</Label>
 				<Label name="$(parent)TitleSizeIfo" font="ZoFontGameSmall" verticalAlignment="CENTER" wrapMode="ELLIPSIS" tier="LOW" layer="CONTROLS" level="1" hidden="true">
 					<Dimensions y="20" x="100" />

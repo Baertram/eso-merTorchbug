@@ -17,13 +17,13 @@ local tableType = types.table
 local userDataType = types.userdata
 local structType = types.struct
 
-local libAS = nil --LibAsync --> Disabled 20241103
-
 local UPDATE_NONE = 0
 local UPDATE_SCROLL = 1
 local UPDATE_SORT = 2
 local UPDATE_FILTER = 3
 local UPDATE_MASTER = 4
+
+local libAS = LibAsync
 
 local earliestTimeStamp = 1
 local latestTimeStamp = 2147483647
@@ -178,9 +178,28 @@ end
 
 
 function BasicInspectorPanel:commitScrollList()
---d("[TBUG]BasicInspectorPanel:commitScrollList")
+    --d("[TBUG]BasicInspectorPanel:commitScrollList")
     self:exitRowIf(self._mouseOverRow)
-    ZO_ScrollList_Commit(self.list)
+    local list = self.list
+    if list == nil then return end
+    if not list.windowHeight or list.windowHeight <= 0 then
+        list.windowHeight = list:GetHeight()
+    end
+    ZO_ScrollList_Commit(list)
+    local dataCount = #ZO_ScrollList_GetDataList(list)
+    if (not self._initialLayoutCommitted or not list.windowHeight or list.windowHeight <= 0) and dataCount > 0 and not self._deferredCommitPending then
+        self._deferredCommitPending = true
+        zo_callLater(function()
+            self._deferredCommitPending = nil
+            if self.list and not self.list:IsHidden() then
+                self._initialLayoutCommitted = true
+                self.list.windowHeight = self.list:GetHeight()
+                ZO_ScrollList_Commit(self.list)
+            end
+        end, 0)
+    elseif list.windowHeight and list.windowHeight > 0 and dataCount > 0 then
+        self._initialLayoutCommitted = true
+    end
 end
 
 
@@ -210,6 +229,7 @@ end
 
 function BasicInspectorPanel:UpdateContentsCount()
     if not self.inspector or not self.inspector.contentsCount then return end
+    if self.control and self.control:IsHidden() then return end
     self.inspector.contentsCount:SetText("")
     if self.list == nil then return end
     local dataList = ZO_ScrollList_GetDataList(self.list)
@@ -219,8 +239,20 @@ function BasicInspectorPanel:UpdateContentsCount()
 end
 
 
+function BasicInspectorPanel:cancelAsyncFilter()
+    if self._activeFilterTask ~= nil then
+        self._activeFilterTask:Cancel()
+        self._activeFilterTask = nil
+        if self.inspector and self.inspector.UpdateLoadingState then
+            self.inspector:UpdateLoadingState(true)
+        end
+    end
+end
+
 function BasicInspectorPanel:filterScrollList(libAsyncTask)
---d("[TBUG]BasicInspectorPanel:filterScrollList")
+    --d("[TBUG]BasicInspectorPanel:filterScrollList")
+    self:cancelAsyncFilter()
+
     local masterList = self.masterList
     local filterFunc = self.filterFunc
     local dropdownFilterFunc = self.dropdownFilterFunc
@@ -228,7 +260,7 @@ function BasicInspectorPanel:filterScrollList(libAsyncTask)
 
     ZO_ScrollList_Clear(self.list)
 
-    if filterFunc ~= nil or dropdownFilterFunc ~= nil then
+    if (filterFunc and filterFunc ~= false) or (dropdownFilterFunc and dropdownFilterFunc ~= false) then
         local filterFuncIsFunc = (filterFunc ~= nil and type(filterFunc) == functionType and true) or false
         local dropdownFilterFuncIsFunc = (dropdownFilterFunc ~= nil and type(dropdownFilterFunc) == functionType and true) or false
 --d(">filterFuncIsFunc: " .. tos(filterFuncIsFunc) .. ", dropdownFilterFuncIsFunc: " ..tos(dropdownFilterFuncIsFunc))
@@ -242,19 +274,22 @@ end
 ]]
 
         local selfVar = self
-        if libAS ~= nil then
-            local start = GetGameTimeMilliseconds()
---d("[Tbug]LibAsync - BasicInspectorPanel - filterScrollList - Start")
-
-            libAsyncTask = libAsyncTask or libAS:Create("TBug_task-BasicInspectorPanel-filterScrollList")
-            libAsyncTask:For(1, #masterList):Do(function(i)
+        if libAS ~= nil and #masterList > 0 then
+            local inspector = self.inspector
+            if inspector and inspector.UpdateLoadingState then
+                inspector:UpdateLoadingState(false)
+            end
+            local panelCtrlName = tostring(self.control:GetName())
+            local filterTask = libAS:Create("TBug_Filter_" .. panelCtrlName)
+            self._activeFilterTask = filterTask
+            filterTask:For(1, #masterList):Do(function(i)
                 local dataEntry = masterList[i]
                 local data = dataEntry.data
 
-                local dropdownFilterResult = (dropdownFilterFuncIsFunc == true and dropdownFilterFunc(data, selfVar)) or false --comboBox dropdown filter
+                local dropdownFilterResult = (dropdownFilterFuncIsFunc == true and dropdownFilterFunc(data, selfVar)) or false
                 if dropdownFilterResult == false and dropdownFilterFunc == false then dropdownFilterResult = true end
 
-                local textFilterResult = (dropdownFilterResult == true and (filterFuncIsFunc == true and filterFunc(data))) or false --text editbox filter
+                local textFilterResult = (dropdownFilterResult == true and (filterFuncIsFunc == true and filterFunc(data))) or false
                 if textFilterResult == false and filterFunc == false then textFilterResult = true end
 
                 if dropdownFilterResult == true and textFilterResult == true then
@@ -262,10 +297,16 @@ end
                     j = j + 1
                 end
             end):Then(function()
---d("<<<<LibAsync BasicInspectorPanel - filterScrollList - End - Took: " .. tostring(GetGameTimeMilliseconds() - start) .. "ms")
-                self:UpdateContentsCount()
+                if selfVar._activeFilterTask == nil then return end
+                selfVar._activeFilterTask = nil
+                selfVar:UpdateContentsCount()
+                selfVar:sortScrollList()
+                selfVar:commitScrollList()
+                if inspector and inspector.UpdateLoadingState then
+                    inspector:UpdateLoadingState(true)
+                end
             end)
-
+            return true
         else
             for i = 1, #masterList do
                 local dataEntry = masterList[i]
@@ -585,63 +626,98 @@ function BasicInspectorPanel:readyForUpdate(pendingUpdate)
 end
 
 
+function BasicInspectorPanel:finishAsyncRefresh(targetInspector)
+    self._asyncBuildInProgress = false
+    local isFilteringAsync = self:filterScrollList()
+    if not isFilteringAsync then
+        self:sortScrollList()
+        self:commitScrollList()
+    end
+    self._asyncRefreshInProgress = false
+    if targetInspector ~= nil and targetInspector.UpdateLoadingState then
+        targetInspector:UpdateLoadingState(true)
+    end
+end
+
 function BasicInspectorPanel:refreshData()
---d("[TBUG]BasicInspectorPanel:refreshData")
     if self:readyForUpdate(UPDATE_MASTER) then
         local doRefreshDirectly = true
+        local inspector = self.inspector
         if libAS ~= nil then
-            local currentPanel = self.currentPanel
-            --Is global inspector panel?
-            if currentPanel and currentPanel.control.isGlobalInspector then
-                local currentPanelTabId = getTBUGGlobalInspectorPanelIdByName(currentPanel)
-                if currentPanelTabId ~= nil and panelNames[currentPanelTabId].async == true then
-                    getGlobalInspector = getGlobalInspector or tbug.getGlobalInspector
-                    local globalInspector = getGlobalInspector(true)
-                    if globalInspector ~= nil then
-                        doRefreshDirectly = false
-                        globalInspector:UpdateLoadingState(false)
+            local isGlobalInspector = (inspector and inspector.control and inspector.control.isGlobalInspector) or false
+            if isGlobalInspector then
+                if self.control:IsHidden() then
+                    self._isDirty = true
+                    return
+                end
+                self._isDirty = false
 
-                        local selfVar = self
-
-                        --local start = GetGameTimeMilliseconds()
-
-                        --Use LibAsync tasks to call the functions
-                        local task = libAS:Create("TBug_task-BasicInspector_refreshData")
-                        task:Call(function(p_task)
---d("[Tbug]LibAsync - BasicInspectorPanel - refreshData - Start")
-                            ---First task
-                            --d(">MasterList")
-                            selfVar:buildMasterList(p_task)
-
-                        end):Then(function(p_task)
-                            --Then:
-                            --d(">>FilterScrollList")
-                            selfVar:filterScrollList(p_task)
-                        end):Then(function(p_task)
-                            --Then
-                            --d(">>SortScrollList")
-                            selfVar:sortScrollList()
-                        end):Then(function(p_task)
-                            --Final task
-                            --d(">>CommitScrollList")
-                            selfVar:commitScrollList()
-                            globalInspector:UpdateLoadingState(true)
-                        end):Then(function()
---d("<<<<<LibAsync - BasicInspectorPanel - refreshData - End, took: " .. tostring(GetGameTimeMilliseconds() - start) .. "ms")
-                        end)
+                local panelKey = nil
+                if inspector and inspector.tabs then
+                    for _, tabData in ipairs(inspector.tabs) do
+                        if tabData.panel == self then
+                            panelKey = tabData.tabName
+                            break
+                        end
                     end
                 end
+                local currentPanelTabId = panelKey and getTBUGGlobalInspectorPanelIdByName(panelKey) or nil
+                if currentPanelTabId ~= nil and panelNames[currentPanelTabId].async == true then
+                    doRefreshDirectly = false
+                    if inspector.UpdateLoadingState then
+                        inspector:UpdateLoadingState(false)
+                    end
+                    local selfVar = self
+                    local panelCtrlName = tostring(self.control:GetName())
+                    local task = libAS:Create("TBug_Refresh_" .. panelCtrlName)
+                    self._asyncBuildInProgress = true
+                    task:Call(function(p_task)
+                        if tbug.doDebug then
+                            d("[TBUG-ASYNC-BUILD] start panel=" .. panelCtrlName)
+                        end
+                        local isAsyncBuild = selfVar:buildMasterList(p_task)
+                        if tbug.doDebug then
+                            d("[TBUG-ASYNC-BUILD] done panel=" .. panelCtrlName .. " isAsyncBuild=" .. tostring(isAsyncBuild))
+                        end
+                        if not isAsyncBuild then
+                            selfVar:finishAsyncRefresh(inspector)
+                        end
+                    end):OnError(function(p_task, err)
+                        selfVar._asyncBuildInProgress = false
+                        if inspector and inspector.UpdateLoadingState then
+                            inspector:UpdateLoadingState(true)
+                        end
+                        df("[TBUG-ASYNC-ERROR] panel=%s err=%s", panelCtrlName, tostring(err))
+                    end)
+                end
+            else
+                if self._asyncRefreshInProgress then
+                    return
+                end
+                doRefreshDirectly = false
+                self._asyncRefreshInProgress = true
+                self._asyncBuildInProgress = true
+                if inspector and inspector.UpdateLoadingState then
+                    inspector:UpdateLoadingState(false)
+                end
+                local selfVar = self
+                local windowName = (inspector and inspector.control and inspector.control:GetName()) or tostring(self.control:GetName())
+                local task = libAS:Create("TBug_Refresh_" .. windowName)
+                task:Call(function(p_task)
+                    local isAsyncBuild = selfVar:buildMasterList(p_task)
+                    if not isAsyncBuild then
+                        selfVar:finishAsyncRefresh(inspector)
+                    end
+                end)
             end
         end
         if doRefreshDirectly then
-            --d(">MasterList")
             self:buildMasterList()
-            --d(">>FilterScrollList")
-            self:filterScrollList()
-            --d(">>SortScrollList")
-            self:sortScrollList()
-            --d(">>CommitScrollList")
-            self:commitScrollList()
+            local isFilteringAsync = self:filterScrollList()
+            if not isFilteringAsync then
+                self:sortScrollList()
+                self:commitScrollList()
+            end
         end
     end
 end
@@ -649,12 +725,12 @@ end
 
 function BasicInspectorPanel:refreshFilter(override)
     override = override or false
---d("[TBUG]BasicInspectorPanel:refreshFilter-override: " ..tos(override))
     if override == true or self:readyForUpdate(UPDATE_FILTER) then
---d(">filter update starting")
-        self:filterScrollList()
-        self:sortScrollList()
-        self:commitScrollList()
+        local isFilteringAsync = self:filterScrollList()
+        if not isFilteringAsync then
+            self:sortScrollList()
+            self:commitScrollList()
+        end
     end
 end
 
@@ -680,10 +756,15 @@ end
 
 
 function BasicInspectorPanel:release()
+    self:cancelAsyncFilter()
+    if self.masterList ~= nil then
+        ZO_ClearTable(self.masterList)
+    end
+    if self.list ~= nil then
+        ZO_ScrollList_Clear(self.list)
+        tbug.inspectorScrollLists[self.list] = nil
+    end
     if self._pool and self._pkey then
-        if self.list ~= nil then
-            tbug.inspectorScrollLists[self.list] = nil
-        end
         self._pool:ReleaseObject(self._pkey)
     end
 end
@@ -734,12 +815,14 @@ function BasicInspectorPanel:setLockedForUpdates(locked)
     local pendingUpdate = self._pendingUpdate
     self._pendingUpdate = UPDATE_NONE
 
+    if pendingUpdate >= UPDATE_MASTER then
+        self:refreshData()
+        return
+    end
+
     if pendingUpdate >= UPDATE_SCROLL then
         if pendingUpdate >= UPDATE_SORT then
             if pendingUpdate >= UPDATE_FILTER then
-                if pendingUpdate >= UPDATE_MASTER then
-                    self:buildMasterList()
-                end
                 self:filterScrollList()
             end
             self:sortScrollList()

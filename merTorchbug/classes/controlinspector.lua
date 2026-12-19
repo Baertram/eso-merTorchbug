@@ -12,7 +12,7 @@ local tableType = types.table
 local userDataType = types.userdata
 local structType = types.struct
 
-local libAS = LibAsync_NONEXISTING --currently disabled! 20250509
+local libAS = LibAsync --LibAsync_NONEXISTING --currently disabled! 20250509
 
 local typeColors = tbug.cache.typeColors
 
@@ -68,8 +68,8 @@ end
 
 
 function ControlInspectorPanel:buildMasterList(libAsyncTask)
-    updateInspectorOptionalTools()
     --d("[tbug]ControlInspectorPanel:buildMasterList")
+    updateInspectorOptionalTools()
     local g_specialProperties = controlInspectorDataTypes.g_specialProperties
     local g_controlPropListRow = controlInspectorDataTypes.g_controlPropListRow
     local td = tbug.td
@@ -88,146 +88,71 @@ function ControlInspectorPanel:buildMasterList(libAsyncTask)
     local loopBeforeDone = true
 
     if libAS ~= nil then
-        local start = GetGameTimeMilliseconds()
+        local selfVar = self
+        local inspector = self.inspector
+        local windowName = (inspector and inspector.control and inspector.control:GetName()) or tostring(self.control:GetName())
+        local buildTask = libAS:Create("TBug_BuildCtrl_" .. windowName)
 
-        libAsyncTask = libAsyncTask or libAS:Create("TBug_task-ControlInspectorPanel-builMasterList")
-
-        --Add the _parentControl -> if you are at a __index invoked metatable control
-        -->adds the "__Object" name
-        libAsyncTask:Call(function(p_task)
---d("[Tbug]LibAsync - ControlInspector - Start")
-            if _parentSubject ~= nil then
-                loopBeforeDone = false
---d(">>commonProperties_parentSubject")
-                p_task:For(ipairs(controlInspectorDataTypes.commonProperties_parentSubject)):Do(function(key, prop)
-                    local doAdd = true
-                    if prop.checkFunc then
-                        doAdd = prop.checkFunc(subject)
+        local function addPropList(propTable)
+            if not propTable then return end
+            for _, prop in ipairs(propTable) do
+                local doAdd = true
+                if prop.checkFunc then
+                    doAdd = prop.checkFunc(subject)
+                end
+                if doAdd == true then
+                    if prop.isChildrenHeader == true then
+                        childrenHeaderId = prop.headerId
+                        prop.name = strformat(childrenNumberHeaderStr, tos(numChildren))
                     end
-                    if doAdd == true then
-                        n = n + 1
-                        masterList[n] = createPropEntry{prop = prop}
-                    end
-                end)
-                loopBeforeDone = true
-            end
-
-            --Common properties (e.g. name, type, parent) added to the inspector list
-            libAS:WaitUntil(function()
-                return loopBeforeDone == true
-            end):Then(function()
---d(">>g_commonProperties")
-                loopBeforeDone = false
-                p_task:For(ipairs(controlInspectorDataTypes.g_commonProperties)):Do(function(key, prop)
-                    local doAdd = true
-                    if prop.checkFunc then
-                        doAdd = prop.checkFunc(subject)
-                    end
-                    if doAdd == true then
-                        n = n + 1
-                        masterList[n] = createPropEntry{prop = prop}
-                    end
-                end)
-                loopBeforeDone = true
-            end)
-
-            --CT_* control properties added to the inspector list
-            if controlPropsListRows then
-                libAS:WaitUntil(function()
-                    return loopBeforeDone == true
-                end):Then(function()
-                    loopBeforeDone = false
-                    local _, controlName = pcall(invoke, subject, "GetName")
-                    if controlName and controlName ~= "" then
-                        if tbug.isSupportedInventoryRowPattern(controlName) == true then
---d(">>controlPropsListRows")
-                            p_task:For(ipairs(controlPropsListRows)):Do(function(key, prop)
-                                n = n + 1
-                                masterList[n] = createPropEntry{prop = prop}
-                            end)
-                        end
-                    end
-                    loopBeforeDone = true
-                end)
-            end
-
-            --Common properties part 2 (e.g. anchors, dimensions) added to the inspector list
-            libAS:WaitUntil(function()
-                return loopBeforeDone == true
-            end):Then(function()
-                loopBeforeDone = false
---d(">>g_commonProperties2")
-                p_task:For(ipairs(controlInspectorDataTypes.g_commonProperties2)):Do(function(key, prop)
                     n = n + 1
                     masterList[n] = createPropEntry{prop = prop}
-                end)
-                loopBeforeDone = true
-            end)
+                end
+            end
+        end
 
-            --Special properties (e.g. bagId/slotIndex/itemLink) added to the inspector list
+        buildTask:Call(function()
+            if _parentSubject ~= nil then
+                addPropList(controlInspectorDataTypes.g_commonProperties_parentSubject)
+            end
+            addPropList(controlInspectorDataTypes.g_commonProperties)
+        end):Then(function()
+            if controlPropsListRows then
+                local _, controlName = pcall(invoke, subject, "GetName")
+                if controlName and controlName ~= "" and tbug.isSupportedInventoryRowPattern(controlName) == true then
+                    addPropList(controlPropsListRows)
+                end
+            end
+            addPropList(controlInspectorDataTypes.g_commonProperties2)
+        end):Then(function()
             if controlProps then
-                libAS:WaitUntil(function()
-                    return loopBeforeDone == true
-                end):Then(function()
-                    loopBeforeDone = false
---d(">>controlProps")
-                    p_task:For(ipairs(controlProps)):Do(function(key, prop)
-                        if prop.isChildrenHeader == true then
-                            childrenHeaderId = prop.headerId
-                            prop.name = strformat(childrenNumberHeaderStr, tos(numChildren))
-                        end
-                        n = n + 1
-                        masterList[n] = createPropEntry{prop = prop}
-                    end)
-                    loopBeforeDone = true
-                end)
+                addPropList(controlProps)
             end
-
-            --Explicit CT_CONTROL properties added to the inspector list
             if controlType ~= CT_CONTROL then
-                libAS:WaitUntil(function()
-                    return loopBeforeDone == true
-                end):Then(function()
-                    loopBeforeDone = false
---d(">>g_specialProperties[CT_CONTROL]")
-                    p_task:For(ipairs(g_specialProperties[CT_CONTROL])):Do(function(key, prop)
-                        if prop.isChildrenHeader == true then
-                            childrenHeaderId = prop.headerId
-                            prop.name = strformat(childrenNumberHeaderStr, tos(numChildren))
-                        end
-                        n = n + 1
-                        masterList[n] = createPropEntry{prop = prop}
-                    end)
-                    loopBeforeDone = true
-                end)
+                addPropList(g_specialProperties[CT_CONTROL])
             end
-
-            --Child controls
-            libAS:WaitUntil(function()
-                return loopBeforeDone == true
-            end):Then(function()
-                loopBeforeDone = false
-
+        end):Then(function()
+            local totalChildren = ton(numChildren) or 0
+            if totalChildren > 0 then
                 tbug.tdBuildChildControls = true
---d(">>children")
-                p_task:For(1, ton(numChildren) or 0):Do(function(i)
-                    local childProp = td{name = tos(i), get = getControlChild, enum = "CT_names", parentId=childrenHeaderId}
+                buildTask:For(1, totalChildren):Do(function(i)
+                    local childProp = td{name = tos(i), get = getControlChild, enum = "CT_names", parentId = childrenHeaderId}
                     n = n + 1
                     masterList[n] = createPropEntry{prop = childProp, childIndex = i}
-                end)
-                :Then(function()
+                end):Then(function()
                     tbug.tdBuildChildControls = false
                     childrenHeaderId = nil
-
-                    loopBeforeDone = true
-        --d(">>truncate")
                     tbug.truncate(masterList, n)
-        --d("<<<<<<< END - took: " .. tostring(GetGameTimeMilliseconds() - start) .. "ms")
+                    selfVar:finishAsyncRefresh(inspector)
                 end)
-            end)
+            else
+                childrenHeaderId = nil
+                tbug.truncate(masterList, n)
+                selfVar:finishAsyncRefresh(inspector)
+            end
         end)
-
-    ------------------------------------------------------------------------------------------------------------------------
+        return true
+        ------------------------------------------------------------------------------------------------------------------------
     else
         --Add the _parentControl -> if you are at a __index invoked metatable control
         -->adds the "__Object" name

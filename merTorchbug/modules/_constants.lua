@@ -2,7 +2,7 @@ TBUG = {}
 local tbug = TBUG or SYSTEMS:GetSystem("merTorchbug")
 
 --Version and name of the AddOn
-tbug.version =  "1.79"
+tbug.version =  "2.00"
 tbug.name =     "merTorchbug"
 tbug.author =   "merlight, Baertram"
 
@@ -265,14 +265,14 @@ tbug.ScriptsViewer = { _name = "TBUG.ScriptsViewer", numScriptViewersShown = 0 }
 --Usage: See function GlobalInspector:refresh()
 local panelNames = {
     [1]  = { key="addons",         name="AddOns",          slashCommand={"addons"},                            lookup=nil,      comboBoxFilters=nil,    panelClassName=nil, async=false, },
-    [2]  = { key="classes",        name="Classes",         slashCommand={"classes"},                           lookup=nil,      comboBoxFilters=nil,    panelClassName=nil, async=false, },
-    [3]  = { key="objects",        name="Objects",         slashCommand={"objects"},                           lookup=nil,      comboBoxFilters=nil,    panelClassName=nil, async=false,  },
-    [4]  = { key="controls",       name="Controls",        slashCommand={"controls"},                          lookup=nil,      comboBoxFilters=true,   panelClassName=nil, async=false,  },
+    [2]  = { key="classes",        name="Classes",         slashCommand={"classes"},                           lookup=nil,      comboBoxFilters=nil,    panelClassName=nil, async=true, },
+    [3]  = { key="objects",        name="Objects",         slashCommand={"objects"},                           lookup=nil,      comboBoxFilters=nil,    panelClassName=nil, async=true,  },
+    [4]  = { key="controls",       name="Controls",        slashCommand={"controls"},                          lookup=nil,      comboBoxFilters=true,   panelClassName=nil, async=true,  },
     [5]  = { key="fonts",          name="Fonts",           slashCommand={"fonts"},                             lookup=nil,      comboBoxFilters=nil,    panelClassName=nil, async=false,  },
-    [6]  = { key="functions",      name="Functions",       slashCommand={"functions"},                         lookup=nil,      comboBoxFilters=nil,    panelClassName=nil, async=false,  },
-    [7]  = { key="constants",      name="Constants",       slashCommand={"constants"},                         lookup=nil,      comboBoxFilters=nil,    panelClassName=nil, async=false,  },
-    [8]  = { key="strings",        name="Strings",         slashCommand={"strings"},                           lookup=nil,      comboBoxFilters=nil,    panelClassName=nil, async=false,  },
-    [9]  = { key="sounds",         name="Sounds",          slashCommand={"sounds"},                            lookup=nil,      comboBoxFilters=nil,    panelClassName=nil, async=false,  },
+    [6]  = { key="functions",      name="Functions",       slashCommand={"functions"},                         lookup=nil,      comboBoxFilters=nil,    panelClassName=nil, async=true,  },
+    [7]  = { key="constants",      name="Constants",       slashCommand={"constants"},                         lookup=nil,      comboBoxFilters=nil,    panelClassName=nil, async=true,  },
+    [8]  = { key="strings",        name="Strings",         slashCommand={"strings"},                           lookup=nil,      comboBoxFilters=nil,    panelClassName=nil, async=true,  },
+    [9]  = { key="sounds",         name="Sounds",          slashCommand={"sounds"},                            lookup=nil,      comboBoxFilters=nil,    panelClassName=nil, async=true,  },
     [10] = { key="dialogs",        name="Dialogs",         slashCommand={"dialogs"},                           lookup=nil,      comboBoxFilters=nil,    panelClassName=nil, async=false,  },
     [11] = { key="scenes",         name="Scenes",          slashCommand={"scenes"},                            lookup=nil,      comboBoxFilters=nil,    panelClassName=nil, async=false,  },
     [12] = { key="fragments",      name="Fragm.",          slashCommand={"fragments", "fragm.", "fragm"},      lookup=nil,      comboBoxFilters=nil,    panelClassName=nil, async=false,  },
@@ -459,6 +459,7 @@ local keyToSpecialEnumTmpGroupKey = {
     ["displayQuality"]          = "ITEM_",
     ["equipType"]               = "EQUIP_",
     ["itemType"]                = "ITEMTYPE_",
+    ["powerType"]               = "COMBAT_",
     ["quality"]                 = "ITEM_",
     ["specializedItemType"]     = "SPECIALIZED_",
     ["traitInformation"]        = "ITEM_",
@@ -467,6 +468,7 @@ local keyToSpecialEnumTmpGroupKey = {
 tbug.keyToSpecialEnumTmpGroupKey = keyToSpecialEnumTmpGroupKey
 
 local keyToSpecialEnumExclude = {
+    ["powerType"]               = {"COMBAT_MECHANIC_FLAGS_ITERATION_"},
     ["traitInformation"]        = {"ITEM_TRAIT_TYPE_CATEGORY_"},
 }
 tbug.keyToSpecialEnumExclude = keyToSpecialEnumExclude
@@ -488,6 +490,7 @@ local keyToSpecialEnum = {
     ["displayQuality"]          = "ITEM_DISPLAY_QUALITY_",
     ["equipType"]               = "EQUIP_TYPE_",
     ["itemType"]                = "ITEMTYPE_",
+    ["powerType"]               = "COMBAT_MECHANIC_FLAGS_",
     ["quality"]                 = "ITEM_QUALITY_",
     ["specializedItemType"]     = "SPECIALIZED_ITEMTYPE_",
     ["traitInformation"]        = "ITEM_TRAIT_INFORMATION_",

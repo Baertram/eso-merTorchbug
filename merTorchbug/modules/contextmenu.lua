@@ -143,8 +143,12 @@ end
 --CONTEXT MENU -> INSPECTOR ROW edit FIELD VALUE
 --Custom context menu "OnClick" handling function for inspector row context menu entries
 function tbug.setEditValueFromContextMenu(p_self, p_row, p_data, p_oldValue)
---df("tbug:setEditValueFromContextMenu - newValue: " ..tos(p_data.value) .. ", oldValue: " ..tos(p_oldValue))
+    --df("tbug:setEditValueFromContextMenu - newValue: " ..tos(p_data.value) .. ", oldValue: " ..tos(p_oldValue))
     if p_self then
+        if p_self.canEditValue and p_data and not p_self:canEditValue(p_data) then
+            hideContextMenus()
+            return
+        end
         local editBox = p_self.editBox
         if editBox then
             local currentVal = p_data.value
@@ -1479,8 +1483,95 @@ local function addScriptContextMenuEntriesForClassOrObjectIdentifierKey(p_key, p
     return retVar
 end
 
-local function sortEnumsContextMenuTableByValue(entryA, entryB)
-    return entryA.enumValue < entryB.enumValue
+local enumLoadingAdditionalData = {
+    enabled = false,
+    isNew = true,
+    icon = {
+        "/esoui/art/miscellaneous/timer_32.dds",
+        "/esoui/art/miscellaneous/wait_icon.dds",
+    },
+}
+
+local function resolveRowEnumKey(p_self, key, prop)
+    if prop ~= nil and prop.enum ~= nil and prop.enum ~= "" then
+        return prop.enum
+    end
+    if key == nil then return nil end
+
+    local keyToEnums = tbug.keyToEnums
+    local keyToSpecialEnums = tbug.keyToSpecialEnum
+    local mapped = (keyToEnums and keyToEnums[key]) or (keyToSpecialEnums and keyToSpecialEnums[key])
+    if mapped ~= nil and mapped ~= "" then
+        return mapped
+    end
+
+    if type(key) == stringType and p_self ~= nil then
+        local subject = p_self.subject
+        if type(subject) == tableType and subject._eventId ~= nil and tbug.Events and tbug.Events.GetEventParamFields then
+            local eventParamFields = tbug.Events.GetEventParamFields(subject._eventId, subject._eventName)
+            if eventParamFields ~= nil then
+                for _, fieldInfo in ipairs(eventParamFields) do
+                    if fieldInfo[1] == key and fieldInfo[2] ~= nil and fieldInfo[2] ~= "" then
+                        return fieldInfo[2]
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function buildRowEnumContextMenuEntries(p_self, p_row, p_data, prop, key, currentValue, canEditValue)
+    local rawEnumKey = resolveRowEnumKey(p_self, key, prop)
+    if rawEnumKey == nil then
+        return false, canEditValue
+    end
+
+    local enumsTab, resolvedEnumKey = tbug.resolveEnumTable(rawEnumKey)
+    if ZO_IsTableEmpty(enumsTab) or resolvedEnumKey == nil then
+        if tbug.isGlookupRunning and tbug.isGlookupRunning() then
+            AddCustomScrollableMenuEntry("-", noCallbackFunc)
+            AddCustomScrollableMenuEntry("ENUMs are loading...", noCallbackFunc, LSM_ENTRY_TYPE_NORMAL, nil, enumLoadingAdditionalData)
+            return true, canEditValue
+        end
+        return false, canEditValue
+    end
+
+    local controlOfInspectorRow = p_self.subject
+    if prop ~= nil and controlOfInspectorRow then
+        local setterName = prop.setOrig or prop.set
+        if setterName and controlOfInspectorRow[setterName] ~= nil then
+            if not (p_self.isEventRecordSubject and p_self:isEventRecordSubject()) then
+                canEditValue = true
+            end
+        end
+    end
+
+    local enumContextMenuEntries = tbug.getSortedEnumContextMenuEntries(resolvedEnumKey)
+    local numEnumContextMenuEntries = enumContextMenuEntries and #enumContextMenuEntries or 0
+    if numEnumContextMenuEntries == 0 then
+        return false, canEditValue
+    end
+
+    if not canEditValue then
+        AddCustomScrollableMenuEntry("-", noCallbackFunc)
+    end
+
+    local headlineText = ((canEditValue and "Choose value") or "Possible values") .. " (#" .. tos(numEnumContextMenuEntries) .. ")"
+    AddCustomScrollableMenuEntry(headlineText, noCallbackFunc, LSM_ENTRY_TYPE_HEADER)
+    for _, enumData in ipairs(enumContextMenuEntries) do
+        local funcCalledOnEntrySelected = canEditValue and function()
+            p_data.value = enumData.enumValue
+            setEditValueFromContextMenu(p_self, p_row, p_data, currentValue)
+        end or noCallbackFunc
+        AddCustomScrollableMenuEntry(enumData.enumName .. " (" .. tos(enumData.enumValue) .. ")", funcCalledOnEntrySelected, LSM_ENTRY_TYPE_NORMAL, nil, { enabled = canEditValue })
+    end
+
+    if canEditValue then
+        AddCustomScrollableMenuEntry("-", noCallbackFunc)
+    end
+
+    return true, canEditValue
 end
 
 --Row context menu at inspectors
@@ -1508,8 +1599,6 @@ function tbug.buildRowContextMenuData(p_self, p_row, p_data, p_contextMenuForKey
     local prop         = p_data.prop
     local propName = prop and prop.name
     local dataPropOrKey = (propName ~= nil and propName ~= "" and propName) or key
-    local keyToEnums = tbug.keyToEnums
-    local keyToSpecialEnums = tbug.keyToSpecialEnum
     --d(">canEditValue: " ..tos(canEditValue) .. ", forKey: " .. tos(p_contextMenuForKey) .. ", key: " ..tos(key) ..", keyType: "..tos(keyType) .. ", value: " ..tos(currentValue) .. ", valType: " ..tos(valType) .. ", propName: " .. tos(propName) ..", dataPropOrKey: " ..tos(dataPropOrKey))
 
     local activeTab = p_self.inspector and p_self.inspector.activeTab
@@ -2089,94 +2178,19 @@ tbug._contextMenuLast.canEditValue =  canEditValue
                     ------------------------------------------------------------------------------------------------------------------------
                     --number or string entries
                 elseif valType == numberType or valType == stringType then
-                    --Do we have a setter function given?
-                    --Check if any enumeration is provided and add the givenenum entries to the context menu entries
-                    local enumsWereAdded = false
-                    local numEnumContextMenuEntries = 0
-                    local enumContextMenuEntries = {}
-                    if prop == nil then
-                        if key ~= nil then
-                            --No prop given e.g. at a tableInspector of dataEntry of inventory item
-                            --Check if dataPropOrKey == "bagId" e.g. and get the mapped enum for bagId
-                            prop = {}
-                            prop.enum = keyToEnums[key] or keyToSpecialEnums[key]
---d(">no props found, used key: " ..tos(key) .. " to get: " ..tos(prop.enum))
-                            if prop.enum == nil then prop = nil else
-                                if strsub(prop.enum, -1) == "_" then
-                                    prop.enum = strsub(prop.enum, 1, -2) --remove _ at the end
-                                end
-                            end
+                    local enumResolvedKey = resolveRowEnumKey(p_self, key, prop)
+                    local enumIsEditable = canEditValue
+                    if enumResolvedKey ~= nil and prop ~= nil and p_self.subject then
+                        local setterName = prop.setOrig or prop.set
+                        if setterName and p_self.subject[setterName] ~= nil and not (p_self.isEventRecordSubject and p_self:isEventRecordSubject()) then
+                            enumIsEditable = true
                         end
                     end
-                    if prop ~= nil then
-                        local enumProp = prop.enum or key
-                        --Check for enums e.g. ITEMTYPE_ -> Show contextMenu submenu list with all enumeration entries of the ITEMTYPE_*
-                        if enumProp ~= nil then
-                            local enumsTab = tbug.enums[enumProp]
-                            if enumsTab ~= nil then
-                                --for debugging
-                                --tbug._contextMenuLast.enumsTab = enumsTab
-                                local controlOfInspectorRow = p_self.subject
-                                if controlOfInspectorRow then
-                                    --Setter control and func are given, enums as well
 
-                                    --Create a enum contextMenu cache with sorted data
-                                    local cachedEnumsForContextMenu = tbug.enumsContextMenuCache[enumProp]
-                                    if cachedEnumsForContextMenu ~= nil then
-                                        enumContextMenuEntries = cachedEnumsForContextMenu
-                                    else
-                                        --Build cache, sorted
-                                        local newCachedEnumsForContextMenuEntry = {}
-                                        --Loop all enums now
-                                        for enumValue, enumName in pairs(enumsTab) do
-                                            newCachedEnumsForContextMenuEntry[#newCachedEnumsForContextMenuEntry +1] = { enumName =enumName, enumValue =enumValue}
-                                        end
-                                        table_sort(newCachedEnumsForContextMenuEntry, sortEnumsContextMenuTableByValue)
-                                        tbug.enumsContextMenuCache[enumProp] = newCachedEnumsForContextMenuEntry
-                                        enumContextMenuEntries = newCachedEnumsForContextMenuEntry
-                                    end
-                                    numEnumContextMenuEntries = #enumContextMenuEntries
-                                    enumsWereAdded = numEnumContextMenuEntries > 0
+                    if enumIsEditable then
+                        buildRowEnumContextMenuEntries(p_self, p_row, p_data, prop, key, currentValue, true)
+                    end
 
-                                    local setterName = prop.setOrig or prop.set
-                                    local setterOfCtrl
-                                    if setterName then
-                                        setterOfCtrl = controlOfInspectorRow[setterName]
-                                    end
-                                    if setterOfCtrl ~= nil then
-                                        canEditValue = true
-                                    end
-                                end
-                            end
-                        end
-                    end
-                    local function insertEnumsToContextMenu(dividerLate)
-                        if not dividerLate then
-                            --Divider line at the top
-                            AddCustomScrollableMenuEntry("-", noCallbackFunc)
-                        end
-                        --Divider line needed from enums?
-                        if enumsWereAdded then
-                            local headlineText = ((canEditValue and "Choose value") or "Possible values") .. " (#" .. tos(numEnumContextMenuEntries) ..")"
-                            --local entryFont = canEditValue and "ZoFontGame" or "ZoFontGameSmall"
-                            --local entryFontColorNormal = canEditValue and DEFAULT_TEXT_COLOR or DISABLED_TEXT_COLOR
-                            --local entryFontColorHighlighted = canEditValue and DEFAULT_TEXT_HIGHLIGHT or DISABLED_TEXT_COLOR
-                            --AddCustomScrollableMenuEntry(headlineText, noCallbackFunc, LSM_ENTRY_TYPE_HEADER, nil, entryFontColorNormal, entryFontColorHighlighted, nil, nil)
-                            AddCustomScrollableMenuEntry(headlineText, noCallbackFunc, LSM_ENTRY_TYPE_HEADER)
-                            for _, enumData in ipairs(enumContextMenuEntries) do
-                                local funcCalledOnEntrySelected = canEditValue and function() p_data.value = enumData.enumValue  setEditValueFromContextMenu(p_self, p_row, p_data, currentValue) end or noCallbackFunc
-                                --(text, callback, entryType, entries, additionalData)
-                                AddCustomScrollableMenuEntry(enumData.enumName .. " (" .. tos(enumData.enumValue) .. ")", funcCalledOnEntrySelected, LSM_ENTRY_TYPE_NORMAL, nil, { enabled = canEditValue })
-                            end
-                            if dividerLate then
-                                --Divider line at the bottom
-                                AddCustomScrollableMenuEntry("-", noCallbackFunc)
-                            end
-                        end
-                    end
-                    if enumsWereAdded and canEditValue then
-                        insertEnumsToContextMenu(canEditValue)
-                    end
                     --Default "copy raw etc." entries
                     AddCustomScrollableMenuEntry("Copy RAW to chat", function() setChatEditTextFromContextMenu(p_self, p_row, p_data, true, nil, nil) end, LSM_ENTRY_TYPE_NORMAL, nil, nil)
                     --Special entries for bagId/slotIndex
@@ -2189,10 +2203,11 @@ tbug._contextMenuLast.canEditValue =  canEditValue
                         AddCustomScrollableMenuEntry("Copy ITEMLINK to chat", function() setChatEditTextFromContextMenu(p_self, p_row, p_data, false, "itemlink", nil) end, LSM_ENTRY_TYPE_NORMAL, nil, nil)
                         AddCustomScrollableMenuEntry("Copy NAME to chat", function() setChatEditTextFromContextMenu(p_self, p_row, p_data, false, "itemname", nil) end, LSM_ENTRY_TYPE_NORMAL, nil, nil)
                     end
-                    --d(">dataPropOrKey: " ..tos(dataPropOrKey) .. ", isSpecialEntry: " ..tos(isSpecialEntry))
-                    if enumsWereAdded and not canEditValue then
-                        insertEnumsToContextMenu(canEditValue)
+
+                    if not enumIsEditable then
+                        buildRowEnumContextMenuEntries(p_self, p_row, p_data, prop, key, currentValue, false)
                     end
+
                     if dataPropOrKey and (dataPropOrKey == "itemLink") or isSpecialEntry then
                         buildItemLinkContextMenuEntries(p_self, p_row, p_data, 5) -- last param only works with LibScrollableMenu. LibCustomMenu cannot handle the lenght of the menus!
                     end

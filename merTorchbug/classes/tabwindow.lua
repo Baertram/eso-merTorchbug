@@ -369,8 +369,19 @@ local function resetTab(tabControl, selfTab)
 end
 
 
+function TabWindow:ensureTabPanel(tabControl)
+    if tabControl == nil then return nil end
+    if tabControl.panel == nil and self.createDeferredPanel then
+        tabControl.panel = self:createDeferredPanel(tabControl)
+    end
+    return tabControl.panel
+end
+
 local function getActiveTabPanel(selfVar)
     if not selfVar or not selfVar.activeTab then return end
+    if selfVar.activeTab.panel == nil and selfVar.ensureTabPanel then
+        selfVar:ensureTabPanel(selfVar.activeTab)
+    end
     return selfVar.activeTab.panel
 end
 tbug.GetActiveTabPanel = getActiveTabPanel
@@ -575,6 +586,11 @@ function TabWindow:__init__(control, id)
     self.activeBg = control:GetNamedChild("TabsContainerActiveBg")
     self.bg = control:GetNamedChild("Bg")
     self.contentsBg = control:GetNamedChild("ContentsBg")
+    self.loadingSpinner = control:GetNamedChild("LoadingSpinner")
+    self._activeAsyncTasks = 0
+    if self.loadingSpinner ~= nil then
+        self.loadingSpinner:Hide()
+    end
     self.activeTab = nil
     self.activeColor = ZO_ColorDef:New(1, 1, 1, 1)
     self.inactiveColor = ZO_ColorDef:New(0.6, 0.6, 0.6, 1)
@@ -1088,6 +1104,21 @@ function TabWindow:_initTabScroll(tabScroll)
     tabScroll:SetHandler("OnScrollOffsetChanged", tabScroll_OnScrollOffsetChanged)
 end
 
+function TabWindow:UpdateLoadingState(doHide)
+    if self.loadingSpinner == nil then return end
+    if doHide then
+        self._activeAsyncTasks = math.max(0, (self._activeAsyncTasks or 0) - 1)
+        if self._activeAsyncTasks == 0 and not self.g_refreshRunning then
+            self.loadingSpinner:Hide()
+            self.loading = false
+        end
+    else
+        self._activeAsyncTasks = (self._activeAsyncTasks or 0) + 1
+        self.loadingSpinner:Show()
+        self.loading = true
+    end
+end
+
 function TabWindow:getActiveTab()
     return self.activeTab
 end
@@ -1308,10 +1339,12 @@ function TabWindow:insertTab(name, panel, index, inspectorTitle, useInspectorTit
 
 --tbug._debugTabInsert = { tab = tabControl, self = self, panel = panel, idx = idx }
 
-    panel.control:SetHidden(true)
-    panel.control:SetParent(self.contents)
-    panel.control:ClearAnchors()
-    panel.control:SetAnchorFill()
+    if panel ~= nil and panel.control ~= nil then
+        panel.control:SetHidden(true)
+        panel.control:SetParent(self.contents)
+        panel.control:ClearAnchors()
+        panel.control:SetAnchorFill()
+    end
 
     tins(self.tabs, index, tabControl)
 
@@ -1526,18 +1559,32 @@ function TabWindow:selectTab(key, isMOC)
     local activeTab = self.activeTab
     if activeTab then
         activeTab.label:SetColor(self.inactiveColor:UnpackRGBA())
-        activeTab.panel.control:SetHidden(true)
+        if activeTab.panel then
+            if activeTab.panel.cancelAsyncFilter then
+                activeTab.panel:cancelAsyncFilter()
+            end
+            if activeTab.panel.control then
+                activeTab.panel.control:SetHidden(true)
+            end
+        end
     end
     if tabControl then
-        --d("> found tabControl")
+        if tabControl.panel == nil then
+            self:ensureTabPanel(tabControl)
+        end
 
         if tabControl.isMOC == nil then
             tabControl.isMOC = isMOC
         end
 
         tabControl.label:SetColor(self.activeColor:UnpackRGBA())
-        tabControl.panel:refreshData()
-        tabControl.panel.control:SetHidden(false)
+        if tabControl.panel and tabControl.panel.control then
+            tabControl.panel.control:SetHidden(false)
+            if tabControl.panel._lockedForUpdates and tabControl.panel.setLockedForUpdates then
+                tabControl.panel:setLockedForUpdates(false)
+            end
+            tabControl.panel:refreshData()
+        end
         self.activeBg:ClearAnchors()
         self.activeBg:SetAnchor(TOPLEFT, tabControl)
         self.activeBg:SetAnchor(BOTTOMRIGHT, tabControl)
@@ -1589,6 +1636,7 @@ function TabWindow:selectTab(key, isMOC)
             activeTab.filterEditLastText = ""
         end
 
+        EVENT_MANAGER:UnregisterForUpdate("merTorchbugSearchEditChanged")
         self.filterEdit.doNotRunOnChangeFunc = false
         self.filterEdit.doNotSaveToSearchHistory = true
         self.filterEdit.reApplySearchTextInstantly = true
@@ -1690,8 +1738,12 @@ end
 
 function TabWindow:updateFilter(filterEdit, mode, filterModeStr, searchTextDelay)
     --d("[tbug]TabWindow:updateFilter - searchTextDelay: " ..tos(searchTextDelay))
-    searchTextDelay = searchTextDelay or 500
+    searchTextDelay = searchTextDelay or 750
     hideContextMenus()
+    local currentActivePanel = getActiveTabPanel(self)
+    if currentActivePanel and currentActivePanel.cancelAsyncFilter then
+        currentActivePanel:cancelAsyncFilter()
+    end
     if tbug.doDebug then d("[tbug]TabWindow:updateFilter-mode: " ..tos(mode) .. ", filterModeStr: " ..tos(filterModeStr) .. ", searchTextDelay: " ..tos(searchTextDelay)) end
 
     local function addToSearchHistory(p_self, p_filterEdit)
@@ -1808,11 +1860,13 @@ d(">got panels")
         ]]
 
         if gotActiveTabPanel == true then
-            --No normal panels: But subjectToPanel lookup exists
             if filterFuncValid then
-                --d(">gotActiveTabPanel and filterFuncValid")
                 if activePanel ~= nil and activePanel.setFilterFunc ~= nil then
-                    activePanel:setFilterFunc(filterFunc, nil)
+                    if activePanel._asyncBuildInProgress then
+                        activePanel.filterFunc = filterFunc
+                    else
+                        activePanel:setFilterFunc(filterFunc, nil)
+                    end
                     p_filterEdit:SetColor(p_self.filterColorGood:UnpackRGBA())
                     gotPanels = true
                 else
@@ -1821,24 +1875,19 @@ d(">got panels")
             else
                 p_filterEdit:SetColor(p_self.filterColorBad:UnpackRGBA())
             end
-
-            --Hide the loading spinner again
-            hideLoadingSpinner(p_self.control, not self.g_refreshRunning) --only hide the loading spinner if no _G refresh is currently active
         end
-
 
         return filterFuncValid and gotPanels
     end
 
-    --Show the loading spinner now - But only if the currently shown list is not empty (e.g. no events loaded yet)
-    local activePanel = getActiveTabPanel(self)
-    if activePanel ~= nil and activePanel.masterList and not ZO_IsTableEmpty(activePanel.masterList) then
-        hideLoadingSpinner(self.control, false)
+    if searchTextDelay == 0 then
+        EVENT_MANAGER:UnregisterForUpdate("merTorchbugSearchEditChanged")
+        filterEditBoxContentsNow(self, filterEdit, filterEdit:GetText(), mode, filterModeStr)
+    else
+        throttledCall("merTorchbugSearchEditChanged", searchTextDelay,
+                filterEditBoxContentsNow, self, filterEdit, filterEdit:GetText(), mode, filterModeStr
+        )
     end
-
-    throttledCall("merTorchbugSearchEditChanged", searchTextDelay,
-            filterEditBoxContentsNow, self, filterEdit, filterEdit:GetText(), mode, filterModeStr
-    )
 
     if not filterEdit.doNotSaveToSearchHistory then
         throttledCall("merTorchbugSearchEditAddToSearchHistory", 2000,
@@ -1911,10 +1960,10 @@ function TabWindow:GetSelectedFilters()
 end
 
 function TabWindow:OnFilterComboBoxChanged()
---d("[TBUG]TabWindow:OnFilterComboBoxChanged")
+    --d("[TBUG]TabWindow:OnFilterComboBoxChanged")
     hideContextMenus()
     self:SetSelectedFilterText()
 
     local mode = self.filterMode
-    self:updateFilter(self.filterEdit, mode, filterModes[mode], nil)
+    self:updateFilter(self.filterEdit, mode, filterModes[mode], 0)
 end

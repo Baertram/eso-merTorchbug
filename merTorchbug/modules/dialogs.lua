@@ -10,37 +10,51 @@ local function changeBackToMouseCursorMode()
     ZO_SceneManager_ToggleUIModeBinding()
 end
 
+local dialogsRegistered = false
+
 function tbug.RegisterCustomDialogs()
+    if dialogsRegistered or ZO_Dialogs_IsDialogRegistered(dialog_ConfirmBeforeName) then
+        dialogsRegistered = true
+        return
+    end
+    dialogsRegistered = true
     ZO_Dialogs_RegisterCustomDialog(dialog_ConfirmBeforeName,
-    {
-        gamepadInfo =
-        {
-            dialogType = GAMEPAD_DIALOGS.BASIC,
-        },
-        title =
-        {
-            text = "Do you really want to:",
-        },
-        mainText =
-        {
-            text = "",
-        },
-        buttons =
-        {
-            [1] = {
-                text = SI_DIALOG_CONFIRM,
-                callback = function(dialog) changeBackToMouseCursorMode() end
-            },
-            [2] = {
-                text = SI_DIALOG_CANCEL,
-                callback = function(dialog) changeBackToMouseCursorMode() end
-            },
-        },
-        noChoiceCallback = function() changeBackToMouseCursorMode()  end,
-    })
+            {
+                gamepadInfo =
+                {
+                    dialogType = GAMEPAD_DIALOGS.BASIC,
+                },
+                title =
+                {
+                    text = "Do you really want to:",
+                },
+                mainText =
+                {
+                    text = "",
+                },
+                buttons =
+                {
+                    [1] = {
+                        text = SI_DIALOG_CONFIRM,
+                        callback = function(dialog) changeBackToMouseCursorMode() end
+                    },
+                    [2] = {
+                        text = SI_DIALOG_CANCEL,
+                        callback = function(dialog) changeBackToMouseCursorMode() end
+                    },
+                },
+                noChoiceCallback = function() changeBackToMouseCursorMode()  end,
+            })
+end
+
+function tbug.ensureDialogsLoaded()
+    if not dialogsRegistered then
+        tbug.RegisterCustomDialogs()
+    end
 end
 
 function tbug.ShowConfirmBeforeDialog(title, mainText, callbackYes)
+    tbug.ensureDialogsLoaded()
     if not ZO_Dialogs_IsDialogRegistered(dialog_ConfirmBeforeName) then return end
     local dialogData = ESO_Dialogs[dialog_ConfirmBeforeName]
     if dialogData == nil then return end

@@ -14,6 +14,8 @@ local tableType = types.table
 local userDataType = types.userdata
 local structType = types.struct
 
+local libAS = LibAsync
+
 local panelClassName2panelClass = tbug.panelClassNames
 local panelNames = tbug.panelNames
 local getTBUGGlobalInspectorPanelIdByName = tbug.getTBUGGlobalInspectorPanelIdByName
@@ -27,11 +29,11 @@ local sortItemLinkFunctions = tbug.sortItemLinkFunctions
 
 --------------------------------
 
-function tbug.getGlobalInspector(doNotCreate)
+function tbug.getGlobalInspector(doNotCreate, initialTabIndex)
     doNotCreate = doNotCreate or false
     local inspector = tbug.globalInspector
     if not inspector and doNotCreate == false then
-        inspector = GlobalInspector(1, tbugGlobalInspector)
+        inspector = GlobalInspector(1, tbugGlobalInspector, initialTabIndex)
         tbug.globalInspector = inspector
     end
     return inspector
@@ -53,10 +55,25 @@ local RT = tbug.RT
 
 
 function GlobalInspectorPanel:buildMasterList(libAsyncTask)
---d("[TBug]GlobalInspector:buildMasterList")
+    local inspector = self.inspector
+    if inspector and not inspector._gScanCompleted and not inspector._gScanRunning then
+        local panelKey = nil
+        if inspector.tabs then
+            for _, tabData in ipairs(inspector.tabs) do
+                if tabData.panel == self then
+                    panelKey = tabData._deferredPanelData and tabData._deferredPanelData.key
+                    break
+                end
+            end
+        end
+        if panelKey == "classes" or panelKey == "objects" or panelKey == "controls" or panelKey == "fonts" or panelKey == "functions" or panelKey == "constants" then
+            inspector:refresh()
+            return true
+        end
+    end
     self:buildMasterListSpecial()
+    return false
 end
-
 
 
 ------------------------ Generic functions for panel
@@ -87,7 +104,7 @@ local tbug_makePanel = tbug.makePanel
 ---------------------------
 -- class GlobalInspector --
 
-function GlobalInspector:__init__(id, control)
+function GlobalInspector:__init__(id, control, initialTabIndex)
     control.isGlobalInspector = true
     BasicInspector.__init__(self, id, control)
 
@@ -96,24 +113,25 @@ function GlobalInspector:__init__(id, control)
 
     self.title:SetText("GLOBALS")
 
-    self.panels = {}
+    local asyncLabel = control:GetNamedChild("AsyncLabel")
+    if asyncLabel ~= nil then
+        if libAS ~= nil then
+            asyncLabel:SetHidden(false)
+        else
+            asyncLabel:SetHidden(true)
+            asyncLabel:SetWidth(0)
+        end
+    end
 
-    self.loadingSpinner = control:GetNamedChild("LoadingSpinner")
-    self:UpdateLoadingState(not self.g_refreshRunning)
+    self.panels = {}
+    self.deferredMasterData = {}
+
+    if self.g_refreshRunning then
+        self:UpdateLoadingState(false)
+    end
 
     self:connectPanels(nil, false, false, nil)
-    self:selectTab(1)
-end
-
-function GlobalInspector:UpdateLoadingState(doHide)
-    if self.loadingSpinner == nil then return end
---d("[tbug]GlobalInspector:UpdateLoadingState - doHide: " ..tostring(doHide))
-    if doHide then
-        self.loadingSpinner:Hide()
-    else
-        self.loadingSpinner:Show()
-    end
-    self.loading = not doHide
+    self:selectTab(initialTabIndex or 1)
 end
 
 
@@ -163,7 +181,7 @@ function GlobalInspector:connectFilterComboboxToPanel(tabIndex)
         end
         --Update the (last) selected entries (if any filtered before)
         local panelOfComboboxFilter = self.panels[panelData.key] --Get the panel of the tab with tabIndex
-        local dropdownFiltersSelected = panelOfComboboxFilter.dropdownFiltersSelected
+        local dropdownFiltersSelected = panelOfComboboxFilter and panelOfComboboxFilter.dropdownFiltersSelected
         local ignoreCallback = true
         if not ZO_IsTableEmpty(dropdownFiltersSelected) then
             for selectedFilterType, wasSelected in pairs(dropdownFiltersSelected) do
@@ -202,51 +220,129 @@ function GlobalInspector:makePanel(title, panelData)
     ]]
 end
 
+function GlobalInspector:bindDeferredPanelData(panelKey, panel)
+    if panel == nil then return end
+    if panelKey == "dialogs" then
+        if tbug.ensureDialogsLoaded then tbug.ensureDialogsLoaded() end
+        panel:bindMasterList(_G.ESO_Dialogs, RT.GENERIC)
+    elseif panelKey == "strings" then
+        panel:bindMasterList(_G.EsoStrings, RT.LOCAL_STRING)
+    elseif panelKey == "sounds" then
+        panel:bindMasterList(_G.SOUNDS, RT.SOUND_STRING)
+    elseif panelKey == "scenes" then
+        if tbug.ScenesOutput == nil then tbug.refreshScenes() end
+        panel:bindMasterList(tbug.ScenesOutput, RT.SCENES_TABLE)
+    elseif panelKey == "fragments" then
+        if tbug.FragmentsOutput == nil then tbug.refreshScenes() end
+        panel:bindMasterList(tbug.FragmentsOutput, RT.FRAGMENTS_TABLE)
+    elseif panelKey == "libs" then
+        panel:bindMasterList(tbug.LibrariesOutput, RT.LIB_TABLE)
+    elseif panelKey == "addons" then
+        panel:bindMasterList(tbug.AddOnsOutput, RT.ADDONS_TABLE)
+    elseif panelKey == "scriptHistory" then
+        if tbug.ScriptsData == nil then tbug.refreshScripts() end
+        panel:bindMasterList(tbug.ScriptsData, RT.SCRIPTHISTORY_TABLE)
+    elseif panelKey == "events" then
+        tbug.RefreshTrackedEventsList()
+        panel:bindMasterList(tbug.Events.eventsTable, RT.EVENTS_TABLE)
+    elseif panelKey == "sv" then
+        panel:bindMasterList(tbug.SavedVariablesOutput or {}, RT.SAVEDVARIABLES_TABLE)
+        if not (tbug.isSavedVariablesScanCompleted and tbug.isSavedVariablesScanCompleted()) then
+            tbug.refreshSavedVariablesTable(function(svOutput)
+                local svPanel = self.panels and self.panels.sv
+                if svPanel then
+                    svPanel:bindMasterList(svOutput, RT.SAVEDVARIABLES_TABLE)
+                    if svPanel.control and not svPanel.control:IsHidden() then
+                        if svPanel._asyncRefreshInProgress then
+                            zo_callLater(function()
+                                if svPanel.control and not svPanel.control:IsHidden() then
+                                    svPanel:refreshData()
+                                end
+                            end, 10)
+                        else
+                            svPanel:refreshData()
+                        end
+                    else
+                        svPanel._isDirty = true
+                    end
+                end
+            end)
+        end
+    elseif panelKey == "savedInsp" then
+        if tbug.SavedInspectorsData == nil then tbug.refreshSavedInspectors() end
+        panel:bindMasterList(tbug.SavedInspectorsData, RT.SAVEDINSPECTORS_TABLE)
+    end
+end
+
+function GlobalInspector:createDeferredPanel(tabControl)
+    local panelInfo = tabControl and tabControl._deferredPanelData
+    if not panelInfo then return nil end
+
+    local panelClass = GlobalInspectorPanel
+    local panelClassName = panelInfo.panelClassName
+    if panelClassName ~= nil and panelClassName ~= "" then
+        panelClass = panelClassName2panelClass[panelClassName] or GlobalInspectorPanel
+    end
+
+    local panel = self:acquirePanel(panelClass)
+    if panel and panel.control then
+        panel.control:SetHidden(true)
+        panel.control:SetParent(self.contents)
+        panel.control:ClearAnchors()
+        panel.control:SetAnchorFill()
+    end
+
+    local key = panelInfo.key
+    self.panels[key] = panel
+
+    if key == "classes" or key == "controls" or key == "fonts" or key == "functions" or key == "objects" or key == "constants" then
+        panel.subject = _G
+        if self.deferredMasterData and self.deferredMasterData[key] ~= nil then
+            panel.masterList = self.deferredMasterData[key]
+            self.deferredMasterData[key] = nil
+        end
+    else
+        self:bindDeferredPanelData(key, panel)
+    end
+
+    return panel
+end
+
+function GlobalInspector:insertDeferredTab(v)
+    local tabControl = self:insertTab(v.name, nil, 0, nil, nil, true, false)
+    if tabControl ~= nil then
+        tabControl._deferredPanelData = v
+    end
+    return tabControl
+end
+
 function GlobalInspector:connectPanels(panelName, rebuildMasterList, releaseAllTabs, tabIndex)
---d("[TBug]GlobalInspector:connectPanels - panelName: " .. tostring(panelName) ..", rebuildMasterList: " .. tostring(rebuildMasterList))
     rebuildMasterList = rebuildMasterList or false
     releaseAllTabs = releaseAllTabs or false
     if not self.panels then return end
     if releaseAllTabs == true then
         self:removeAllTabs()
-    end
-    for idx,v in ipairs(panelNames) do
-        if releaseAllTabs == true then
-            self.panels[v.key]:release()
+        for k, panel in pairs(self.panels) do
+            if panel and panel.release then
+                panel:release()
+            end
+            self.panels[k] = nil
         end
-        --Use the fixed tabIndex instead of the name? For e.g. tabs where the text on the tab does not match the key (sv <-> SV, or Sv entered as slash command /tbug sv to re-create the tab)
+    end
+    for idx, v in ipairs(panelNames) do
         if tabIndex ~= nil and idx == tabIndex then
-            --d(">connectPanels-panelName: " ..tos(panelName) .. ", tabIndex: " ..tos(tabIndex))
-            --d(">>make panel for v.key: " ..tos(v.key) .. ", v.name: " ..tos(v.name))
-            self.panels[v.key] = self:makePanel(v.name, v)
-            --[[
-            --Do not refresh ALL panels in the loop each time!
-            if rebuildMasterList == true then
-                self:refresh()
+            self:insertDeferredTab(v)
+        elseif panelName and panelName ~= "" then
+            if v.name == panelName then
+                self:insertDeferredTab(v)
+                break
             end
-            ]]
-        --Use the tab's name / or at creation of all tabs -> we will get here
         else
-            if panelName and panelName ~= "" then
-                if v.name == panelName then
-                    self.panels[v.key] = self:makePanel(v.name, v)
-                    --[[
-                    --Do not refresh ALL panels here. They should be refreshed either way as their tab gets selected?!
-                    if rebuildMasterList == true then
-                        self:refresh()
-                    end
-                    ]]
-                    return
-                end
-            else
-                --Create all the tabs
-                self.panels[v.key] = self:makePanel(v.name, v)
-            end
+            self:insertDeferredTab(v)
         end
     end
 
     if rebuildMasterList == true then
---d(">[TBug]GlobalInspector:connectPanels -> Calling refresh of all tabs!")
         self:refresh()
     end
 end
@@ -258,115 +354,193 @@ local function pushToMasterlist(masterList, dataType, key, value)
 end
 
 function GlobalInspector:refresh()
---d("[TBug]GlobalInspector:refresh")
+    if self._gScanRunning then return end
+    self._gScanRunning = true
+    self._gScanCompleted = false
 
-    local panels       = self.panels
-    local panelClasses = panels.classes:clearMasterList(_G) --Set's the subject to _G
-    local controls     = panels.controls:clearMasterList(_G)  --Set's the subject to _G
-    local fonts = panels.fonts:clearMasterList(_G)  --Set's the subject to _G
-    local functions = panels.functions:clearMasterList(_G)  --Set's the subject to _G
-    local objects = panels.objects:clearMasterList(_G)  --Set's the subject to _G
-    local constants = panels.constants:clearMasterList(_G)  --Set's the subject to _G
+    local panels = self.panels
+    self.deferredMasterData = self.deferredMasterData or {}
+    local deferred = self.deferredMasterData
+
+    local function getOrCreateGList(key)
+        local p = panels[key]
+        if p ~= nil then
+            deferred[key] = nil
+            return p:clearMasterList(_G)
+        end
+        deferred[key] = {}
+        return deferred[key]
+    end
+
+    local panelClasses = getOrCreateGList("classes")
+    local controls     = getOrCreateGList("controls")
+    local fonts        = getOrCreateGList("fonts")
+    local functions    = getOrCreateGList("functions")
+    local objects      = getOrCreateGList("objects")
+    local constants    = getOrCreateGList("constants")
 
     local itemLinkFunctionsUpdated = false
 
-    local svTabs = tbug.SavedVariablesTabs
-    if ZO_IsTableEmpty(svTabs) then
-        tbug.refreshSavedVariablesTable()
-        svTabs = tbug.SavedVariablesTabs
+    if not (tbug.isSavedVariablesScanCompleted and tbug.isSavedVariablesScanCompleted()) then
+        tbug.refreshSavedVariablesTable(function()
+            if self.panels and self.panels.sv then
+                self.panels.sv:bindMasterList(tbug.SavedVariablesOutput, RT.SAVEDVARIABLES_TABLE)
+                if self.panels.sv.control and not self.panels.sv.control:IsHidden() then
+                    self.panels.sv:refreshData()
+                else
+                    self.panels.sv._isDirty = true
+                end
+            end
+        end)
     end
+    local svTabs = tbug.SavedVariablesTabs
 
     local lookupTabClass = tbug.LookupTabs["class"]
     local lookupTabObject = tbug.LookupTabs["object"]
-    --Do not reset the tables here as entries once added should stay until reloadUI!
-    --local lookupTabLibrary = tbug.LookupTabs["library"]
-    --lookupTabClass = {}
-    --lookupTabObject = {}
-    --lookupTabLibrary = {}
 
-    --Refresh ALL tab's data!
-    for k, v in zo_insecureNext, _G do
-        local tv = type(v)
-        if tv == userDataType or tv == structType then
-            if v.IsControlHidden then
-                pushToMasterlist(controls, RT.GENERIC, k, v)
-            elseif v.GetFontInfo then
-                pushToMasterlist(fonts, RT.FONT_OBJECT, k, v)
-            else
-                pushToMasterlist(objects, RT.GENERIC, k, v)
-            end
-        elseif tv == tableType then
-            if rawget(v, "__index") then
-                --v[isClassKey] = true
-                local classTabName = tbug_glookup(v)
-                if type(classTabName) == stringType then
-                    lookupTabClass[classTabName] = true
+    --LibAsync is not provided? Use synchronous refresh
+    if libAS == nil then
+        --Refresh ALL tab's data!
+        for k, v in zo_insecureNext, _G do
+            local tv = type(v)
+            if tv == userDataType or tv == structType then
+                if v.IsControlHidden then
+                    pushToMasterlist(controls, RT.GENERIC, k, v)
+                elseif v.GetFontInfo then
+                    pushToMasterlist(fonts, RT.FONT_OBJECT, k, v)
+                else
+                    pushToMasterlist(objects, RT.GENERIC, k, v)
                 end
-
-                pushToMasterlist(panelClasses, RT.GENERIC, k, v)
-            else
-                --Do not add __isObject = true to a SavedVariables table
-                --todo 20250102 Detect SavedVariables more reliably, like MasterMerchant etc. or do not add __isObject anymore to each table.
-                if svTabs and svTabs[v] == nil and v ~= _G and v ~= EsoStrings then
-                    --v[isObjectKey] = true
-                    --would make detection of objects slower then as it needs to always check each table, as the contextMenu opens, if it is an object
-                    local objectTabName = tbug_glookup(v)
-                    if type(objectTabName) == stringType then
-                        lookupTabObject[objectTabName] = true
+            elseif tv == tableType then
+                if rawget(v, "__index") then
+                    local classTabName = tbug_glookup(v)
+                    if type(classTabName) == stringType then
+                        lookupTabClass[classTabName] = true
                     end
-                --else
---d(">found SV table - k: " .. tostring(k) .. ", v: " .. tostring(v))
+                    pushToMasterlist(panelClasses, RT.GENERIC, k, v)
+                else
+                    if svTabs and svTabs[v] == nil and v ~= _G and v ~= EsoStrings then
+                        local objectTabName = tbug_glookup(v)
+                        if type(objectTabName) == stringType then
+                            lookupTabObject[objectTabName] = true
+                        end
+                    end
+                    pushToMasterlist(objects, RT.GENERIC, k, v)
                 end
-
-                pushToMasterlist(objects, RT.GENERIC, k, v)
+            elseif tv == functionType then
+                pushToMasterlist(functions, RT.GENERIC, k, v)
+                local l_updated = checkIfItemLinkFunc(k, v)
+                if l_updated == true then itemLinkFunctionsUpdated = true end
+            elseif tv ~= stringType or type(k) ~= stringType then
+                pushToMasterlist(constants, RT.GENERIC, k, v)
+            elseif IsPrivateFunction(k) then
+                pushToMasterlist(functions, RT.GENERIC, k, "function: |cFF0000private|r")
+            elseif IsProtectedFunction(k) then
+                pushToMasterlist(functions, RT.GENERIC, k, "function: |c0000D2protected|r")
+            else
+                pushToMasterlist(constants, RT.GENERIC, k, v)
             end
-        elseif tv == functionType then
-            pushToMasterlist(functions, RT.GENERIC, k, v)
-            --Check if functionName is starting with IsItemLink or GetItemLink or CheckItemLink or *Itemlink*
-            --and add them to the itemLinkFunctions table for later context menu usage
-            -->Will add it to tbug.functionsItemLink
-            local l_updated = checkIfItemLinkFunc(k, v) --> Should have been filled in glookup.lua already while parsing the _G table. Only adding missing ones here
-            if l_updated == true then itemLinkFunctionsUpdated = true end
-        elseif tv ~= stringType or type(k) ~= stringType then
-            pushToMasterlist(constants, RT.GENERIC, k, v)
-        elseif IsPrivateFunction(k) then
-            pushToMasterlist(functions, RT.GENERIC, k, "function: |cFF0000private|r")
-        elseif IsProtectedFunction(k) then
-            pushToMasterlist(functions, RT.GENERIC, k, "function: |c0000D2protected|r")
-        else
-            pushToMasterlist(constants, RT.GENERIC, k, v)
         end
+
+        if itemLinkFunctionsUpdated == true then
+            sortItemLinkFunctions()
+        end
+
+        self._gScanRunning = false
+        self._gScanCompleted = true
+        self:completeRefresh(panels)
+    else
+        --LibAsync IS provided? Use async refresh in chunks
+        local task = libAS:Create("TBug_task-GlobalInspector_refresh")
+        local selfVar = self
+
+        self:UpdateLoadingState(false)
+
+        task:For(zo_insecureNext, _G):Do(function(k, v)
+            local tv = type(v)
+            if tv == userDataType or tv == structType then
+                if v.IsControlHidden then
+                    pushToMasterlist(controls, RT.GENERIC, k, v)
+                elseif v.GetFontInfo then
+                    pushToMasterlist(fonts, RT.FONT_OBJECT, k, v)
+                else
+                    pushToMasterlist(objects, RT.GENERIC, k, v)
+                end
+            elseif tv == tableType then
+                if rawget(v, "__index") then
+                    local classTabName = tbug_glookup(v)
+                    if type(classTabName) == stringType then
+                        lookupTabClass[classTabName] = true
+                    end
+                    pushToMasterlist(panelClasses, RT.GENERIC, k, v)
+                else
+                    if svTabs and svTabs[v] == nil and v ~= _G and v ~= EsoStrings then
+                        local objectTabName = tbug_glookup(v)
+                        if type(objectTabName) == stringType then
+                            lookupTabObject[objectTabName] = true
+                        end
+                    end
+                    pushToMasterlist(objects, RT.GENERIC, k, v)
+                end
+            elseif tv == functionType then
+                pushToMasterlist(functions, RT.GENERIC, k, v)
+                local l_updated = checkIfItemLinkFunc(k, v)
+                if l_updated == true then itemLinkFunctionsUpdated = true end
+            elseif tv ~= stringType or type(k) ~= stringType then
+                pushToMasterlist(constants, RT.GENERIC, k, v)
+            elseif IsPrivateFunction(k) then
+                pushToMasterlist(functions, RT.GENERIC, k, "function: |cFF0000private|r")
+            elseif IsProtectedFunction(k) then
+                pushToMasterlist(functions, RT.GENERIC, k, "function: |c0000D2protected|r")
+            else
+                pushToMasterlist(constants, RT.GENERIC, k, v)
+            end
+        end):Then(function(p_task)
+            if itemLinkFunctionsUpdated == true then
+                sortItemLinkFunctions()
+            end
+        end):Then(function(p_task)
+            selfVar._gScanRunning = false
+            selfVar._gScanCompleted = true
+            selfVar:completeRefresh(panels)
+        end):Then(function(p_task)
+            selfVar:UpdateLoadingState(true)
+        end)
     end
+end
 
-    if itemLinkFunctionsUpdated == true then
-        sortItemLinkFunctions()
+function GlobalInspector:completeRefresh(panels)
+    if panels.dialogs then
+        if tbug.ensureDialogsLoaded then tbug.ensureDialogsLoaded() end
+        panels.dialogs:bindMasterList(_G.ESO_Dialogs, RT.GENERIC)
     end
-
-
-    --Also check TableInspectorPanel:buildMasterListSpecial() for the special types of masterLists!
-    panels.dialogs:bindMasterList(_G.ESO_Dialogs, RT.GENERIC)
-    panels.strings:bindMasterList(_G.EsoStrings, RT.LOCAL_STRING)
-    panels.sounds:bindMasterList(_G.SOUNDS, RT.SOUND_STRING)
+    if panels.strings then panels.strings:bindMasterList(_G.EsoStrings, RT.LOCAL_STRING) end
+    if panels.sounds then panels.sounds:bindMasterList(_G.SOUNDS, RT.SOUND_STRING) end
 
     tbug.refreshScenes()
-    panels.scenes:bindMasterList(tbug.ScenesOutput, RT.SCENES_TABLE) --_G.SCENE_MANAGER.scenes
-    panels.fragments:bindMasterList(tbug.FragmentsOutput, RT.FRAGMENTS_TABLE)
+    if panels.scenes then panels.scenes:bindMasterList(tbug.ScenesOutput, RT.SCENES_TABLE) end
+    if panels.fragments then panels.fragments:bindMasterList(tbug.FragmentsOutput, RT.FRAGMENTS_TABLE) end
 
-    panels.libs:bindMasterList(tbug.LibrariesOutput, RT.LIB_TABLE)
-    panels.addons:bindMasterList(tbug.AddOnsOutput, RT.ADDONS_TABLE)
+    if panels.libs then panels.libs:bindMasterList(tbug.LibrariesOutput, RT.LIB_TABLE) end
+    if panels.addons then panels.addons:bindMasterList(tbug.AddOnsOutput, RT.ADDONS_TABLE) end
 
     tbug.refreshScripts()
-    panels.scriptHistory:bindMasterList(tbug.ScriptsData, RT.SCRIPTHISTORY_TABLE)
+    if panels.scriptHistory then panels.scriptHistory:bindMasterList(tbug.ScriptsData, RT.SCRIPTHISTORY_TABLE) end
     tbug.RefreshTrackedEventsList()
-    panels.events:bindMasterList(tbug.Events.eventsTable, RT.EVENTS_TABLE)
+    if panels.events then panels.events:bindMasterList(tbug.Events.eventsTable, RT.EVENTS_TABLE) end
 
-    panels.sv:bindMasterList(tbug.SavedVariablesOutput, RT.SAVEDVARIABLES_TABLE)
+    if panels.sv then panels.sv:bindMasterList(tbug.SavedVariablesOutput, RT.SAVEDVARIABLES_TABLE) end
 
     tbug.refreshSavedInspectors()
-    panels.savedInsp:bindMasterList(tbug.SavedInspectorsData, RT.SAVEDINSPECTORS_TABLE)
+    if panels.savedInsp then panels.savedInsp:bindMasterList(tbug.SavedInspectorsData, RT.SAVEDINSPECTORS_TABLE) end
 
+    local activePanel = self.activeTab and self.activeTab.panel
     for _, panel in next, panels do
-        panel:refreshData()
+        if panel == activePanel or (panel.control and not panel.control:IsHidden()) then
+            panel:refreshData()
+        else
+            panel._isDirty = true
+        end
     end
 end
 
