@@ -346,12 +346,13 @@ local function doRefresh()
     refreshStartTime = GetTimeStamp()
     g_refreshRunning = true
 
-    --Show the loading spinner
+    --Show the loading spinner (only when LibAsync is active)
     local globalInspector = tbug.getGlobalInspector(false)
     if globalInspector ~= nil then
---d("[Tbug]Global Inspector was found - Start of _G refresh")
-        globalInspector.g_refreshRunning = g_refreshRunning
-        hideLoadingSpinner(globalInspector.control, false)
+        globalInspector.g_refreshRunning = (libAS ~= nil) and g_refreshRunning or false
+        if libAS ~= nil then
+            hideLoadingSpinner(globalInspector.control, false)
+        end
     end
 
     --d("[TBUG]doRefresh")
@@ -553,6 +554,25 @@ local function doRefresh()
         end
 
         setupManualEnums()
+
+        local enumStringId = g_enums["SI"]
+        for v, k in zo_insecureNext, g_tmpStringIds do
+            if k then
+                enumStringId[v] = k
+            end
+        end
+
+        tbug.filterComboboxFilterTypesPerPanel = {}
+        local controlsTabId = getTBUGGlobalInspectorPanelIdByName("controls")
+        tbug.filterComboboxFilterTypesPerPanel[controlsTabId] = g_enums[keyToEnums["type"]]
+
+        g_needRefresh = false
+        g_refreshRunning = false
+        local activeGlobalInsp = globalInspector or tbug.getGlobalInspector(true)
+        if activeGlobalInsp ~= nil then
+            activeGlobalInsp.g_refreshRunning = false
+            hideLoadingSpinner(activeGlobalInsp.control, true)
+        end
     else
         --LibAsync IS provided? Use async _G scan in chunks
         local start = GetGameTimeMilliseconds()
