@@ -136,18 +136,35 @@ local function getPrefix(str, sepparator, prefixDepth)
 end
 tbug.getPrefix = getPrefix
 
-local function makeEnum(group, prefix, minKeys, calledFromTmpGroupsLoop)
+--groupKeys: optional array snapshot of the group's keys. Keys already removed from group are skipped.
+local function makeEnum(group, prefix, minKeys, calledFromTmpGroupsLoop, groupKeys)
     ZO_ClearTable(g_tmpKeys)
 
     local numKeys = 0
-    for k2, v2 in zo_insecureNext, group do
-        if strfind(k2, prefix, 1, true) == 1 then
-            if g_tmpKeys[v2] == nil then
-                g_tmpKeys[v2] = k2
-                numKeys = numKeys + 1
-            else
-                -- duplicate value
-                return nil
+    if groupKeys ~= nil then
+        for keyIndex = 1, #groupKeys do
+            local k2 = groupKeys[keyIndex]
+            local v2 = group[k2]
+            if v2 ~= nil and strfind(k2, prefix, 1, true) == 1 then
+                if g_tmpKeys[v2] == nil then
+                    g_tmpKeys[v2] = k2
+                    numKeys = numKeys + 1
+                else
+                    -- duplicate value
+                    return nil
+                end
+            end
+        end
+    else
+        for k2, v2 in zo_insecureNext, group do
+            if strfind(k2, prefix, 1, true) == 1 then
+                if g_tmpKeys[v2] == nil then
+                    g_tmpKeys[v2] = k2
+                    numKeys = numKeys + 1
+                else
+                    -- duplicate value
+                    return nil
+                end
             end
         end
     end
@@ -191,6 +208,107 @@ local function makeEnum(group, prefix, minKeys, calledFromTmpGroupsLoop)
     end
 
     return enum
+end
+
+
+------------------------------------------------------------------------------------------------------------------------
+-- Enum generation of g_tmpGroups, split into steps of at most 1 makeEnum call each
+------------------------------------------------------------------------------------------------------------------------
+local MAX_ENUM_PASSES_PER_GROUP = 100
+
+local function getGroupKeysSnapshot(group)
+    local groupKeys = {}
+    for groupKey in zo_insecureNext, group do
+        groupKeys[#groupKeys + 1] = groupKey
+    end
+    return groupKeys
+end
+
+local function startEnumGroupPass(groupWork)
+    groupWork.passCount = groupWork.passCount + 1
+    groupWork.groupKeys = getGroupKeysSnapshot(groupWork.group)
+    groupWork.keyIndex = 1
+    groupWork.candidatePrefix = nil
+    groupWork.failedPrefixes = {}
+    groupWork.anyEnumCreated = false
+end
+
+--A successful makeEnum(group, createdPrefix) removes every group key starting with createdPrefix.
+--Only failed prefixes which createdPrefix starts with got a different key set, so only they may succeed now.
+local function clearFailedPrefixesChangedBy(failedPrefixes, createdPrefix)
+    for failedPrefix in pairs(failedPrefixes) do
+        if strfind(createdPrefix, failedPrefix, 1, true) == 1 then
+            failedPrefixes[failedPrefix] = nil
+        end
+    end
+end
+
+local function createEnumGroupWork(prefix, group)
+    return { prefix = prefix, group = group, passCount = 0 }
+end
+
+local function createEnumGroupWorkQueue()
+    local enumGroupWorkQueue = {}
+    for prefix, group in zo_insecureNext, g_tmpGroups do
+        enumGroupWorkQueue[#enumGroupWorkQueue + 1] = createEnumGroupWork(prefix, group)
+    end
+    return enumGroupWorkQueue
+end
+
+--Per remaining key: find the shortest prefix (group prefix, then extended at each "_") that makeEnum accepts.
+--Repeat passes over the group until a pass creates no enum.
+--Returns after at most 1 makeEnum call. Returns true if the group is finished.
+local function runEnumGroupStep(groupWork)
+    if groupWork.groupKeys == nil then
+        startEnumGroupPass(groupWork)
+    end
+    local group = groupWork.group
+    local groupKeys = groupWork.groupKeys
+    local failedPrefixes = groupWork.failedPrefixes
+    local numGroupKeys = #groupKeys
+
+    while groupWork.keyIndex <= numGroupKeys do
+        local groupKey = groupKeys[groupWork.keyIndex]
+        local candidatePrefix = groupWork.candidatePrefix
+        if candidatePrefix == nil and group[groupKey] ~= nil then
+            candidatePrefix = groupWork.prefix
+        end
+
+        if candidatePrefix == nil then
+            groupWork.keyIndex = groupWork.keyIndex + 1
+        else
+            local didCallMakeEnum = false
+            if not failedPrefixes[candidatePrefix] then
+                didCallMakeEnum = true
+                if makeEnum(group, candidatePrefix, 2, true, groupKeys) then
+                    groupWork.anyEnumCreated = true
+                    clearFailedPrefixesChangedBy(failedPrefixes, candidatePrefix)
+                    groupWork.candidatePrefix = nil
+                    groupWork.keyIndex = groupWork.keyIndex + 1
+                    return false
+                end
+                failedPrefixes[candidatePrefix] = true
+            end
+
+            --Creates subTables at "_", e.g. SPECIALIZED_ITEMTYPE, SPECIALIZED_ITEMTYPE_ARMOR, ...
+            local _, prefixEnd = strfind(groupKey, "[^_]_", #candidatePrefix + 1)
+            if prefixEnd then
+                groupWork.candidatePrefix = strsub(groupKey, 1, prefixEnd)
+            else
+                groupWork.candidatePrefix = nil
+                groupWork.keyIndex = groupWork.keyIndex + 1
+            end
+            if didCallMakeEnum then
+                return false
+            end
+        end
+    end
+
+    if groupWork.anyEnumCreated and groupWork.passCount < MAX_ENUM_PASSES_PER_GROUP then
+        startEnumGroupPass(groupWork)
+        return false
+    end
+    return true
 end
 
 local function makeEnumWithMinMaxAndIterationExclusion(group, prefix, key)
@@ -270,6 +388,59 @@ end
             g_tmpKeys[v2] = nil
         end
         return enum
+    end
+end
+
+--Combine the split subTables (e.g. SPECIALIZED_ITEMTYPE_ARMOR, ...) into one table again (e.g. SPECIALIZED_ITEMTYPE)
+local function combineSpecialEnumSubtables()
+    if ZO_IsTableEmpty(specialEnumNoSubtables_subTables) then return end
+    for prefixWhichGotSubtables, subtableNames in pairs(specialEnumNoSubtables_subTables) do
+        local prefixWithoutLastUnderscore = strsub(prefixWhichGotSubtables, 1, -2)
+        g_enums[prefixWithoutLastUnderscore] = g_enums[prefixWithoutLastUnderscore] or {}
+        for _, subTablePrefixWithoutUnderscore in ipairs(subtableNames) do
+            local subTableData = g_enums[subTablePrefixWithoutUnderscore]
+            if subTableData ~= nil then
+                for constantValue, constantName in pairs(subTableData) do
+                    if type(constantName) == stringType then
+                        g_enums[prefixWithoutLastUnderscore][constantValue] = constantName
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function createSpecialEnums()
+    local alreadyCheckedValues = {}
+    for k, v in pairs(keyToSpecialEnum) do
+        if not alreadyCheckedValues[v] then
+            alreadyCheckedValues[v] = true
+            local tmpGroupEntry = keyToSpecialEnumTmpGroupKey[k]
+            local selectedTmpGroupTable = tmpGroupEntry ~= nil and g_tmpGroups[tmpGroupEntry] or nil
+            if selectedTmpGroupTable ~= nil then
+                makeEnumWithMinMaxAndIterationExclusion(selectedTmpGroupTable, v, k)
+            end
+        end
+    end
+end
+
+local function createStringIdEnum()
+    local enumStringId = g_enums["SI"]
+    for v, k in zo_insecureNext, g_tmpStringIds do
+        if k then
+            enumStringId[v] = k
+        end
+    end
+end
+
+local function connectControlsFilterCombobox()
+    tbug.filterComboboxFilterTypesPerPanel = {}
+    local filterComboboxFilterTypesPerPanel = tbug.filterComboboxFilterTypesPerPanel
+    local controlsTabId = getTBUGGlobalInspectorPanelIdByName("controls")
+    filterComboboxFilterTypesPerPanel[controlsTabId] = g_enums[keyToEnums["type"]]
+    local activeGlobalInsp = tbug.getGlobalInspector(true)
+    if activeGlobalInsp ~= nil and activeGlobalInsp.activeTab ~= nil and activeGlobalInsp:getTabIndex(activeGlobalInsp.activeTab) == controlsTabId then
+        activeGlobalInsp:connectFilterComboboxToPanel(controlsTabId)
     end
 end
 
@@ -374,6 +545,17 @@ local function doRefresh()
 	local function processLibraryGlobal(name, lib, valueType)
 		doRefreshLib(name, lib)
 	end
+
+    local function finishRefresh(refreshSucceeded)
+        g_needRefresh = not refreshSucceeded
+        g_refreshRunning = false
+
+        local activeGlobalInsp = globalInspector or tbug.getGlobalInspector(true)
+        if activeGlobalInsp ~= nil then
+            activeGlobalInsp.g_refreshRunning = g_refreshRunning
+            hideLoadingSpinner(activeGlobalInsp.control, true)
+        end
+    end
 
     --Helper function to set up manual enumerations after _G scan
     local function setupManualEnums()
@@ -553,6 +735,19 @@ local function doRefresh()
         end
 
         setupManualEnums()
+
+        local enumGroupWorkQueue = createEnumGroupWorkQueue()
+        for queueIndex = 1, #enumGroupWorkQueue do
+            local groupWork = enumGroupWorkQueue[queueIndex]
+            while not runEnumGroupStep(groupWork) do end
+        end
+
+        combineSpecialEnumSubtables()
+        createSpecialEnums()
+        createStringIdEnum()
+        connectControlsFilterCombobox()
+
+        finishRefresh(true)
     else
         --LibAsync IS provided? Use async _G scan in chunks
         local start = GetGameTimeMilliseconds()
@@ -594,100 +789,37 @@ local function doRefresh()
             local enumTask = libAS:Create("TBug_task-_G_ENUMs_Parse")
             local enumError = false
 
-            -- !!!!! WARNING - DO NOT CHANGE THIS LOOP STRUCTURE OR REPLACE zo_insecureNext WITH next() / MANUAL KEY STEPPING !!!!!
-            -- 1. Always iterate via `zo_insecureNext` (`for k, v in zo_insecureNext, group`) because `g_tmpGroups` holds keys/constants
-            --    originating from `_G`. Calling standard `next()` or manually stepping keys (`zo_insecureNext(group, k)`) after `makeEnum`
-            --    deletes entries (`group[k2] = nil`) will cause an immediate ESO C++ client crash (e.g., on login or opening the Crown Store)!
-            -- 2. Keep `local f = false` OUTSIDE the `while` loop and do NOT nest `enumTask:While` / `enumTask:For` on the same `enumTask`
-            --    instance, as inner iterators overwrite the outer LibAsync task iterator or cause infinite single-frame freezes!
-            enumTask:For(zo_insecureNext, g_tmpGroups):Do(function(prefix, group)
-                local i = 0
-                local anyEnumCreated = true
-
-                while anyEnumCreated and i < 100 do
-                    i = i + 1
-                    anyEnumCreated = false
-                    for k, v in zo_insecureNext, group do
-                        local p = prefix
-                        while p ~= nil do
-                            if makeEnum(group, p, 2, true) then
-                                anyEnumCreated = true
-                                break
-                            end
-                            local _, me = strfind(k, "[^_]_", #p + 1)
-                            if not me then
-                                break
-                            end
-                            p = strsub(k, 1, me)
-                        end
-                    end
+            -- !!!!! WARNING - DO NOT REPLACE zo_insecureNext WITH next() WHEN ITERATING _G OR g_tmpGroups !!!!!
+            -- 1. `g_tmpGroups` holds keys/constants originating from `_G`. Iterating them with standard `next()` will cause an
+            --    ESO C++ client crash (e.g., on login or opening the Crown Store)!
+            -- 2. Do NOT nest `enumTask:While` / `enumTask:For` on the same `enumTask` instance, as inner iterators overwrite
+            --    the outer LibAsync task iterator or cause infinite single-frame freezes!
+            -- 3. LibAsync only yields between Do steps, so each step must stay small: runEnumGroupStep calls makeEnum at most once.
+            local enumGroupWorkQueue = createEnumGroupWorkQueue()
+            local enumQueueIndex = 1
+            enumTask:While(function()
+                return enumQueueIndex <= #enumGroupWorkQueue
+            end):Do(function()
+                if runEnumGroupStep(enumGroupWorkQueue[enumQueueIndex]) then
+                    enumQueueIndex = enumQueueIndex + 1
                 end
             end):Then(function(p_task)
-                if not ZO_IsTableEmpty(specialEnumNoSubtables_subTables) then
-                    for prefixWhichGotSubtables, subtableNames in pairs(specialEnumNoSubtables_subTables) do
-                        local prefixWithoutLastUnderscore = strsub(prefixWhichGotSubtables, 1, -2)
-                        g_enums[prefixWithoutLastUnderscore] = g_enums[prefixWithoutLastUnderscore] or {}
-                        for _, subTablePrefixWithoutUnderscore in ipairs(subtableNames) do
-                            local subTableData = g_enums[subTablePrefixWithoutUnderscore]
-                            if subTableData ~= nil then
-                                for constantValue, constantName in pairs(subTableData) do
-                                    if type(constantName) == stringType then
-                                        g_enums[prefixWithoutLastUnderscore][constantValue] = constantName
-                                    end
-                                end
-                            end
-                        end
-                    end
-                end
+                combineSpecialEnumSubtables()
             end):Then(function(p_task)
-                local alreadyCheckedValues = {}
-                for k, v in pairs(keyToSpecialEnum) do
-                    if not alreadyCheckedValues[v] then
-                        alreadyCheckedValues[v] = true
-                        local tmpGroupEntry = keyToSpecialEnumTmpGroupKey[k]
-                        local selectedTmpGroupTable = tmpGroupEntry ~= nil and g_tmpGroups[tmpGroupEntry] or nil
-                        if selectedTmpGroupTable ~= nil then
-                            makeEnumWithMinMaxAndIterationExclusion(selectedTmpGroupTable, v, k)
-                        end
-                    end
-                end
+                createSpecialEnums()
             end):Then(function(p_task)
-                local enumStringId = g_enums["SI"]
-                for v, k in zo_insecureNext, g_tmpStringIds do
-                    if k then
-                        enumStringId[v] = k
-                    end
-                end
+                createStringIdEnum()
             end):Then(function(p_task)
-                tbug.filterComboboxFilterTypesPerPanel = {}
-                local filterComboboxFilterTypesPerPanel = tbug.filterComboboxFilterTypesPerPanel
-                local controlsTabId = getTBUGGlobalInspectorPanelIdByName("controls")
-                filterComboboxFilterTypesPerPanel[controlsTabId] = g_enums[keyToEnums["type"]]
-                local activeGlobalInsp = tbug.getGlobalInspector(true)
-                if activeGlobalInsp ~= nil and activeGlobalInsp.activeTab ~= nil and activeGlobalInsp:getTabIndex(activeGlobalInsp.activeTab) == controlsTabId then
-                    activeGlobalInsp:connectFilterComboboxToPanel(controlsTabId)
-                end
+                connectControlsFilterCombobox()
             end):OnError(function(p_task)
                 df("tbug: [ERROR] at LibAsync global ENUM generation. Took %ims", GetGameTimeMilliseconds() - enumStart)
                 enumError = true
             end):Finally(function(p_task)
-                if not enumError then
-                    if DEBUG >= 1 or doDebug then
-                        local now = GetGameTimeMilliseconds()
-                        df("tbug: _G Lookup refresh (LibAsync) finished after %ims (ENUMs: %ims)", now - start, now - enumStart)
-                    end
-                    g_needRefresh = false
-                else
-                    g_needRefresh = true
+                if not enumError and (DEBUG >= 1 or doDebug) then
+                    local now = GetGameTimeMilliseconds()
+                    df("tbug: _G Lookup refresh (LibAsync) finished after %ims (ENUMs: %ims)", now - start, now - enumStart)
                 end
-
-                g_refreshRunning = false
-
-                local activeGlobalInsp = globalInspector or tbug.getGlobalInspector(true)
-                if activeGlobalInsp ~= nil then
-                    activeGlobalInsp.g_refreshRunning = g_refreshRunning
-                    hideLoadingSpinner(activeGlobalInsp.control, true)
-                end
+                finishRefresh(not enumError)
             end)
         end)
     end
