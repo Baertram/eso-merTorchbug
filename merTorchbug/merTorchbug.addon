@@ -40,4 +40,5 @@ classes/colorpicker.lua
 controls/templates.xml
 controls/widgets.xml
 
-keybinds/Bindings.xml
+PC/keybinds/Bindings.xml
+Console/keybinds/Bindings.xml

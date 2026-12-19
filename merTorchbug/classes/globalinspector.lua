@@ -1,4 +1,5 @@
 local tbug = TBUG or SYSTEMS:GetSystem("merTorchbug")
+local isConsoleUI = tbug.IsConsoleUI
 
 --local tsort = table.sort
 

@@ -1,4 +1,6 @@
 local tbug = TBUG or SYSTEMS:GetSystem("merTorchbug")
+local isConsoleUI = tbug.IsConsoleUI
+
 local cm = CALLBACK_MANAGER
 local wm = WINDOW_MANAGER
 

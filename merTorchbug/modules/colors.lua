@@ -1,4 +1,6 @@
 local tbug = TBUG or SYSTEMS:GetSystem("merTorchbug")
+local isConsoleUI = tbug.IsConsoleUI
+
 local cm = CALLBACK_MANAGER
 local abs = math.abs
 local floor = math.floor

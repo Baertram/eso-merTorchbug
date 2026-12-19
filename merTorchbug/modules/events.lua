@@ -1,4 +1,5 @@
 local tbug = TBUG or SYSTEMS:GetSystem("merTorchbug")
+local isConsoleUI = tbug.IsConsoleUI
 
 --Event tracking code was spyed and copied from the addon Zgoo! All credits go to the authors.
 --Authors: Errc, SinusPi, merlight, Rhyono

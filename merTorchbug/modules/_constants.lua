@@ -7,6 +7,13 @@ tbug.name =     "merTorchbug"
 tbug.author =   "merlight, Baertram"
 
 
+--Are we on a console or XBOX Play Anywhere
+local isConsoleUI = ZO_IsConsoleOrGameCoreUI()
+tbug.IsConsoleUI = isConsoleUI
+local chatSystem = isConsoleUI and GAMEPAD_CHAT_SYSTEM or CHAT_SYSTEM
+tbug.ChatSystem = chatSystem
+
+
 ------------------------------------------------------------------------------------------------------------------------
 -- TODOs, planned features and known bugs
 ------------------------------------------------------------------------------------------------------------------------

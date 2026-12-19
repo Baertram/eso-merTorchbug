@@ -1,4 +1,5 @@
 local tbug = TBUG or SYSTEMS:GetSystem("merTorchbug")
+local isConsoleUI = tbug.IsConsoleUI
 local tos = tostring
 local ton = tonumber
 local strformat = string.format
@@ -1032,13 +1033,6 @@ function TableInspectorPanel:onRowDoubleClicked(row, data, mouseButton, ctrl, al
                     local newValue = not value
                     data.value = newValue
                     tbug_setEditValueFromContextMenu(self, row, data, oldValue)
-                --elseif typeValue == stringType then
-                    --[[
-                    if value ~= "" and data.dataEntry.typeId == RT.SCRIPTHISTORY_TABLE then
-                        --CHAT_SYSTEM.textEntry.system:StartTextEntry("/script " .. data.value)
-                        StartChatInput("/tbug " .. value, CHAT_CHANNEL_SAY, nil, false)
-                    end
-                    ]]
                 end
             end
         end

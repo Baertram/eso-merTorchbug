@@ -1,4 +1,6 @@
 local tbug = TBUG or SYSTEMS:GetSystem("merTorchbug")
+local isConsoleUI = tbug.IsConsoleUI
+
 local classes = tbug.classes
 local TextButton = classes.TextButton
 

@@ -1,4 +1,6 @@
 local tbug = TBUG or SYSTEMS:GetSystem("merTorchbug")
+local isConsoleUI = tbug.IsConsoleUI
+
 local tos = tostring
 local type = type
 --local zo_ls = zo_loadstring

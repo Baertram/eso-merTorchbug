@@ -2,6 +2,7 @@
 2022-02-14 - Not working properly as watchpoint will not be "watched" if not changed by /script from chat. Any other addon changing the values does not fire the "changed" metatable proxy
 
 local tbug = TBUG or SYSTEMS:GetSystem("merTorchbug")
+local isConsoleUI = tbug.IsConsoleUI
 
 local strfor = string.format
 local tos= tostring

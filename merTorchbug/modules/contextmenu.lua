@@ -1,4 +1,5 @@
 local tbug = TBUG or SYSTEMS:GetSystem("merTorchbug")
+local isConsoleUI = tbug.IsConsoleUI
 
 local strformat = string.format
 local strsub = string.sub
@@ -332,7 +333,6 @@ tbug._debug.setChatEditTextFromContextMenu.itemLink = itemLink
 
         end
         if chatMessageText and chatMessageText ~= "" then
-            --CHAT_SYSTEM:StartTextEntry(chatMessageText, CHAT_CHANNEL_SAY, nil, false)
             StartChatInput(chatMessageText, CHAT_CHANNEL_SAY, nil)
         end
 

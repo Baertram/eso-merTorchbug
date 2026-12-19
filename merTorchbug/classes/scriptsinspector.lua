@@ -1,4 +1,7 @@
 local tbug = TBUG or SYSTEMS:GetSystem("merTorchbug")
+local isConsoleUI = tbug.IsConsoleUI
+local chatSystem = tbug.ChatSystem
+
 local tos = tostring
 local type = type
 --local zo_ls = zo_loadstring
@@ -493,7 +496,7 @@ function ScriptsInspectorPanel:onRowDoubleClicked(row, data, mouseButton, ctrl, 
             if self:canEditValue(data) then
                 if typeValue == stringType then
                     if value ~= "" and data.dataEntry.typeId == RT.SCRIPTHISTORY_TABLE then
-                        local chatEditBox = CHAT_SYSTEM.textEntry
+                        local chatEditBox = chatSystem.textEntry
                         if chatEditBox ~= nil then
                             if chatEditBox:GetText() ~= "" then
                                 if shift == true then

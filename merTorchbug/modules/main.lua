@@ -1,7 +1,10 @@
 local tbug = TBUG or SYSTEMS:GetSystem("merTorchbug")
+local isConsoleUI = tbug.IsConsoleUI
+
 local myNAME = TBUG.name
 
 local EM = EVENT_MANAGER
+
 
 local tos = tostring
 local ton = tonumber
@@ -30,6 +33,7 @@ local userDataType = types.userdata
 local structType = types.struct
 
 local l_displayName = GetDisplayName()
+local chatSystem = tbug.ChatSystem
 
 local sessionStartTime = tbug.sessionStartTime
 local ADDON_MANAGER
@@ -1817,7 +1821,7 @@ local tbug_addScriptHistory = tbug.addScriptHistory
 --Chat text's entry return key was pressed
 local function tbugChatTextEntry_Execute(control)
     --Update the script history if the text entry is not empty
-    local chatTextEntry = CHAT_SYSTEM.textEntry
+    local chatTextEntry = chatSystem.textEntry
     if not chatTextEntry then return end
     local chatTextEntryText = chatTextEntry.editControl:GetText()
     if not chatTextEntryText or chatTextEntryText == "" then return end
@@ -2527,6 +2531,19 @@ local function onAddOnLoaded(event, addOnName)
     --TBUG was loaded now?
     if addOnName ~= myNAME then return end
 
+    if isConsoleUI then
+        local function tbug_inspectMOC()
+            if Zgoo then
+                Zgoo.CommandHandler("mouse")
+            end
+        end
+        tbug.InspectMOC = tbug_inspectMOC
+
+        ZO_CreateStringId("SI_BINDING_NAME_TBUG_MOC", "[ZGOO]Show control below mouse")
+        CreateDefaultActionBind("TBUG_MOC", KEY_END) --261219 Only works if no menu is opened? :-(
+    end
+
+
     tbug.initSavedVars()
 
     local env =
@@ -2573,7 +2590,9 @@ local function onAddOnLoaded(event, addOnName)
 
     --PreHook the chat#s return key pressed function in order to check for run /script commands
     --and add them to the script history
-    ZO_PreHook("ZO_ChatTextEntry_Execute", tbugChatTextEntry_Execute)
+    if not IsConsoleUI() then
+        ZO_PreHook("ZO_ChatTextEntry_Execute", tbugChatTextEntry_Execute)
+    end
 
     --Add a global OnMouseDown handler so we can track mouse button left + right + shift key for the "inspection start"
     local mouseUpBefore = {}

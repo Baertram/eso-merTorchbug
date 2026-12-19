@@ -3,6 +3,7 @@
 -- Number of events: 1052
 -- eventParamFieldsByName: 1609
 local tbug = TBUG or SYSTEMS:GetSystem("merTorchbug")
+local isConsoleUI = tbug.IsConsoleUI
 
 function tbug.InitEventParamFields()
     if tbug.eventParamFieldsByName ~= nil then
