@@ -54,6 +54,8 @@ local valueSlider_CancelThrottled = tbug.valueSlider_CancelThrottled
 
 local characterIdToName
 
+local libAS = LibAsync
+
 local defaultScrollableContextMenuOptions = tbug.defaultScrollableContextMenuOptions
 local hideLoadingSpinner = tbug.hideLoadingSpinner
 local updateTitleSizeInfo = tbug.updateTitleSizeInfo
@@ -1106,6 +1108,12 @@ end
 
 function TabWindow:UpdateLoadingState(doHide)
     if self.loadingSpinner == nil then return end
+    if libAS == nil then
+        self._activeAsyncTasks = 0
+        self.loadingSpinner:Hide()
+        self.loading = false
+        return
+    end
     if doHide then
         self._activeAsyncTasks = math.max(0, (self._activeAsyncTasks or 0) - 1)
         if self._activeAsyncTasks == 0 and not self.g_refreshRunning then
