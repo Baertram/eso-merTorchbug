@@ -1525,8 +1525,14 @@ local function buildRowEnumContextMenuEntries(p_self, p_row, p_data, prop, key, 
         return false, canEditValue
     end
 
-    local shouldTrigger = tbug.isDynamicEnumsEnabled == nil or tbug.isDynamicEnumsEnabled()
-    local enumsTab, resolvedEnumKey = tbug.resolveEnumTable(rawEnumKey, shouldTrigger, p_self)
+    local enumsTab, resolvedEnumKey = tbug.resolveEnumTable(rawEnumKey, false, p_self)
+    if (ZO_IsTableEmpty(enumsTab) or resolvedEnumKey == nil) and tbug.scanSingleEnumPrefix then
+        enumsTab, resolvedEnumKey = tbug.scanSingleEnumPrefix(rawEnumKey)
+    end
+    if ZO_IsTableEmpty(enumsTab) or resolvedEnumKey == nil then
+        local shouldTrigger = tbug.isDynamicEnumsEnabled == nil or tbug.isDynamicEnumsEnabled()
+        enumsTab, resolvedEnumKey = tbug.resolveEnumTable(rawEnumKey, shouldTrigger, p_self)
+    end
     if ZO_IsTableEmpty(enumsTab) or resolvedEnumKey == nil then
         if tbug.isGlookupRunning and tbug.isGlookupRunning() then
             if tbug.setPendingEnumContextMenu then
@@ -1586,6 +1592,9 @@ function tbug.buildRowContextMenuData(p_self, p_row, p_data, p_contextMenuForKey
 
     --TODO: for debugging
     local doShowMenu = false
+    if tbug.clearPendingEnumContextMenu then
+        tbug.clearPendingEnumContextMenu()
+    end
     hideContextMenus()
 
     RT = tbug.RT

@@ -34,6 +34,9 @@ local zo_insecureNext = zo_insecureNext
 local EsoStrings = EsoStrings
 
 local DEBUG = 1
+local authorDisplayNames = {["Baertram"]=true, ["Baerkloppt"]=true}
+local currentAcc = UndecorateDisplayName(GetDisplayName())
+tbug.logLookupTiming = authorDisplayNames[currentAcc] or false -- Set to false to disable timing chat messages for _G / ENUM lookups
 local SI_LAST = SI_NONSTR_PUBLICALLINGAMESGAMEPADSTRINGS_LAST_ENTRY --10944, old one was: SI_NONSTR_INGAMESHAREDSTRINGS_LAST_ENTRY  10468
 
 local g_objects = tbug.LookupTabs["_G"] -- = {}
@@ -436,9 +439,10 @@ local function isLibraryGlobal(name, valueType)
     return false
 end
 
-local function doRefreshObjects()
+local function doRefreshObjects(triggerObj)
     if not g_objectsNeedRefresh or g_objectsRefreshRunning then return end
     g_objectsRefreshRunning = true
+    local startMs = tbug.logLookupTiming and GetGameTimeMilliseconds() or nil
 
     ZO_ClearTable(g_objects)
     ZO_ClearTable(tbug.functionsItemLink)
@@ -470,6 +474,9 @@ local function doRefreshObjects()
 
     g_objectsNeedRefresh = false
     g_objectsRefreshRunning = false
+    if startMs then
+        df("[TBUG] FULL _G Objects scan finished after %ims (triggered by %s)", GetGameTimeMilliseconds() - startMs, tos(triggerObj))
+    end
 end
 
 local function finalizeDynamicEnums(globalInspector, doDebug, start)
@@ -527,12 +534,14 @@ local function finalizeDynamicEnums(globalInspector, doDebug, start)
 
     local pendingCtx = g_pendingEnumContextMenu
     g_pendingEnumContextMenu = nil
-    if pendingCtx and pendingCtx.row and pendingCtx.row.control and not pendingCtx.row.control:IsHidden() then
+    local isMenuStillOpen = (type(IsCustomScrollableMenuShown) == "function" and IsCustomScrollableMenuShown()) or false
+    local isRowValid = pendingCtx and pendingCtx.row and (not pendingCtx.row.IsHidden or not pendingCtx.row:IsHidden())
+    if isMenuStillOpen and isRowValid and pendingCtx.panel and tbug.buildRowContextMenuData then
         tbug.buildRowContextMenuData(pendingCtx.panel, pendingCtx.row, pendingCtx.data, pendingCtx.isKey, pendingCtx.mouseIsOverRightKey)
     end
 
-    if doDebug and start then
-        df("tbug: LibAsync dynamic ENUM generation finished after %ims", GetGameTimeMilliseconds() - start)
+    if (tbug.logLookupTiming or doDebug) and start then
+        df("[TBUG] LibAsync dynamic ENUM generation finished after %ims", GetGameTimeMilliseconds() - start)
     end
 end
 
@@ -544,6 +553,9 @@ local function doRefreshEnums()
     local doDebug = tbug.doDebug
     refreshStartTime = GetTimeStamp()
     g_enumsRefreshRunning = true
+    if tbug.logLookupTiming then
+        d("[TBUG] LibAsync dynamic ENUM generation started...")
+    end
 
     local globalInspector = tbug.getGlobalInspector(false)
     if globalInspector ~= nil then
@@ -668,6 +680,58 @@ function tbug.setPendingEnumContextMenu(panel, row, data, isKey, mouseIsOverRigh
     }
 end
 
+function tbug.clearPendingEnumContextMenu()
+    g_pendingEnumContextMenu = nil
+end
+
+function tbug.scanSingleEnumPrefix(rawEnumKey)
+    if type(rawEnumKey) ~= stringType or rawEnumKey == "" then
+        return nil, nil
+    end
+
+    ensureStaticEnums()
+
+    local resolvedKey = rawEnumKey
+    if strsub(resolvedKey, -1) == "_" then
+        resolvedKey = strsub(resolvedKey, 1, -2)
+    end
+
+    if resolvedKey == "" or resolvedKey == "SI" then
+        return nil, resolvedKey
+    end
+
+    local existing = rawget(g_enums, resolvedKey)
+    if existing ~= nil and zo_insecureNext(existing) ~= nil then
+        return existing, resolvedKey
+    end
+
+    local prefix = resolvedKey .. "_"
+    local prefixLen = #prefix
+    local found = nil
+
+    for k, v in zo_insecureNext, _G do
+        if type(k) == stringType and type(v) == numberType then
+            if strsub(k, 1, prefixLen) == prefix and not isIterationOrMinMaxConstant(k) then
+                if not found then
+                    found = {}
+                end
+                found[v] = k
+            end
+        end
+    end
+
+    if found then
+        local target = g_enums[resolvedKey]
+        for enumVal, enumName in zo_insecureNext, found do
+            target[enumVal] = enumName
+        end
+        enumsContextMenuCache[resolvedKey] = nil
+        return target, resolvedKey
+    end
+
+    return nil, resolvedKey
+end
+
 function tbug.resolveEnumTable(rawEnumKey, triggerAsync, panel)
     if not rawEnumKey or rawEnumKey == "" then return nil, nil end
     ensureStaticEnums()
@@ -708,8 +772,22 @@ function tbug.getSortedEnumContextMenuEntries(resolvedEnumKey)
 end
 
 function tbug.glookup(obj)
+    if obj == nil then
+        return nil
+    end
+    local cached = g_objects[obj]
+    if cached ~= nil then
+        return cached
+    end
+    if type(obj) == userDataType and type(obj.GetName) == functionType then
+        local ctrlName = obj:GetName()
+        if type(ctrlName) == stringType and ctrlName ~= "" and _G[ctrlName] == obj then
+            g_objects[obj] = ctrlName
+            return ctrlName
+        end
+    end
     if g_objectsNeedRefresh and not g_objectsRefreshRunning then
-        doRefreshObjects()
+        doRefreshObjects(obj)
     end
     return g_objects[obj]
 end
