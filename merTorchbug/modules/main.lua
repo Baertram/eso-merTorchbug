@@ -314,22 +314,23 @@ local function cleanTitle(titleText)
             lastCharacter = character
         end
         if #charsInMOCTemplate > 0 then
-            titleMocTemplatePattern = ""
+            local titleMocTemplatePatternParts = {}
             for _, character in ipairs(charsInMOCTemplate) do
                 if character == "^" then
-                    titleMocTemplatePattern = titleMocTemplatePattern .. "%d*"
+                    titleMocTemplatePatternParts[#titleMocTemplatePatternParts + 1] = "%d*"
                 else
                     --is the character a normal a-zA-Z0-9?
                     local strRepChar = (strgsub(character, '%w', ''))
                     --Any non normal character left?
                     if strRepChar ~= "" then
-                        titleMocTemplatePattern = titleMocTemplatePattern .. "%" .. character
+                        titleMocTemplatePatternParts[#titleMocTemplatePatternParts + 1] = "%" .. character
                     else
-                        titleMocTemplatePattern = titleMocTemplatePattern .. character
+                        titleMocTemplatePatternParts[#titleMocTemplatePatternParts + 1] = character
                     end
-                    titleMocTemplatePattern = titleMocTemplatePattern .. "?"
+                    titleMocTemplatePatternParts[#titleMocTemplatePatternParts + 1] = "?"
                 end
             end
+            titleMocTemplatePattern = tcon(titleMocTemplatePatternParts)
             titleMocTemplatePattern = '^'..tos(titleMocTemplatePattern)..'%s?(.*)'
         end
     end

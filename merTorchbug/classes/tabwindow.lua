@@ -174,6 +174,7 @@ local function buildTabTitleOrTooltip(tabControl, keyText, isGeneratingTitle)
                 if breadCrumbs ~= nil and #breadCrumbs > 0 then
                     --The title string in the end
                     local breadCrumbsStr
+                    local breadCrumbParts = {}
                     --d(">#breadCrumbs: " ..tos(#breadCrumbs))
                     local lastBreadCrumbData
                     for breadCrumbsIndex, breadCrumbData in ipairs(breadCrumbs) do
@@ -240,28 +241,30 @@ local function buildTabTitleOrTooltip(tabControl, keyText, isGeneratingTitle)
                         --We have build a partial string to add to the total title?
                         -->Add it now
                         if breadCrumbPartStr ~= nil then
-                            if breadCrumbsStr == nil then
-                                breadCrumbsStr = breadCrumbPartStr
+                            if #breadCrumbParts == 0 then
+                                breadCrumbParts[#breadCrumbParts + 1] = breadCrumbPartStr
                             else
                                 --Part string is no table index
                                 if not isTableIndex then
                                     --is the part string a child control of another control?
                                     if isChild == true then
-                                        breadCrumbsStr = breadCrumbsStr .. " »Child: " .. breadCrumbPartStr
+                                        breadCrumbParts[#breadCrumbParts + 1] = " »Child: "
                                     else
                                         --Part string is not for a child control
-                                        breadCrumbsStr = breadCrumbsStr .. "." .. breadCrumbPartStr
+                                        breadCrumbParts[#breadCrumbParts + 1] = "."
                                     end
-                                else
-                                    --Is the part string added for a table's index?
-                                    breadCrumbsStr = breadCrumbsStr .. breadCrumbPartStr
                                 end
+                                --Is the part string added for a table's index?
+                                breadCrumbParts[#breadCrumbParts + 1] = breadCrumbPartStr
                             end
                         end
                         --Save the last braedCrumbData for next loop
                         lastBreadCrumbData = breadCrumbData
                     end --end: for .. in (breadCrumbs) do
 
+                    if #breadCrumbParts > 0 then
+                        breadCrumbsStr = tcon(breadCrumbParts)
+                    end
 
                     --A total title string based on the breadCrumbs was created?
                     if breadCrumbsStr ~= nil then

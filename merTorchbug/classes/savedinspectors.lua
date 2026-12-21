@@ -13,6 +13,7 @@ local structType = types.struct
 
 local tins = table.insert
 local trem = table.remove
+local tcon = table.concat
 
 local RT                 = tbug.RT
 local RT_savedInspectors = RT.SAVEDINSPECTORS_TABLE
@@ -404,25 +405,29 @@ function SavedInspectorsPanel:initScrollList(control)
 --tbug._debugTooltipOutput = tooltipOutput
                 if not ZO_IsTableEmpty(tooltipOutput) then
                     --Build a tooltip for the row to show all subjects of the saved tabs of that inspector window
+                    local tooltipTextParts = {}
+                    local tooltipLineParts = {}
                     for windowNr, windowData in ipairs(tooltipOutput) do
-                        if tooltipText ~= "" then
-                            tooltipText = tooltipText .. "\n"
-                            tooltipLine = tooltipLine .. "/"
+                        if #tooltipTextParts > 0 then
+                            tooltipTextParts[#tooltipTextParts + 1] = "\n"
+                            tooltipLineParts[#tooltipLineParts + 1] = "/"
                         end
                         local tooptiTextWindowStr = tos(windowNr) .. ")" .. tos(inspectorTexture)
-                        tooltipText = tooltipText .. tooptiTextWindowStr
-                        tooltipLine = tooltipLine .. tooptiTextWindowStr
+                        tooltipTextParts[#tooltipTextParts + 1] = tooptiTextWindowStr
+                        tooltipLineParts[#tooltipLineParts + 1] = tooptiTextWindowStr
                         for _, subjectData in ipairs(windowData) do
                             local nr = subjectData.nr
                             local subjectEntryStr = "[" ..tos(nr) .."]" .. tos(subjectData.name)
-                            tooltipText = tooltipText .. subjectEntryStr
-                            tooltipLine = tooltipLine .. subjectEntryStr
+                            tooltipTextParts[#tooltipTextParts + 1] = subjectEntryStr
+                            tooltipLineParts[#tooltipLineParts + 1] = subjectEntryStr
                             if nr < #windowData then
-                                tooltipText = tooltipText .. "\n"
-                                tooltipLine = tooltipLine .. "; "
+                                tooltipTextParts[#tooltipTextParts + 1] = "\n"
+                                tooltipLineParts[#tooltipLineParts + 1] = "; "
                             end
                         end
                     end
+                    tooltipText = tcon(tooltipTextParts)
+                    tooltipLine = tcon(tooltipLineParts)
                 end
                 if tooltipText ~= "" then
                     row.tooltip = tooltipText
