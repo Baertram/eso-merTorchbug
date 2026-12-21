@@ -68,7 +68,9 @@ local defaults =
     --enableEventTrackerAtNextLogin = nil,          -- only added here for reference so you see it exists and is used!
     --enableEventTrackerAtStartupOnlyOnce = nil,    -- only added here for reference so you see it exists and is used!
     savedEvents = {},
+    enableDynamicEnums = not isConsoleUI,
 }
+
 tbug.svDefaults = defaults
 
 local function copyDefaults(dst, src)

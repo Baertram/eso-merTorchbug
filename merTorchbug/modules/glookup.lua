@@ -42,9 +42,17 @@ local g_nonEnumPrefixes = tbug.nonEnumPrefixes
 local mtEnum = { __index = function (_, v) return v end }
 local g_enums = setmetatable({}, autovivify(mtEnum))
 tbug.enums = g_enums
-tbug.enumsContextMenuCache = {}
-local g_needRefresh = true
-local g_refreshRunning = false
+local enumsContextMenuCache = {}
+tbug.enumsContextMenuCache = enumsContextMenuCache
+
+local g_objectsNeedRefresh = true
+local g_objectsRefreshRunning = false
+local g_enumsNeedRefresh = true
+local g_enumsRefreshRunning = false
+local g_staticEnumsInitialized = false
+local g_staticEnumKeys = {}
+local g_pendingEnumContextMenu = nil
+local g_pendingEnumPanels = setmetatable({}, { __mode = "k" })
 
 local g_tmpGroups = setmetatable({}, autovivify(nil))
 tbug.enumTmpGroups = g_tmpGroups
@@ -335,69 +343,124 @@ local function doRefreshLib(lname, ltab)
 end
 
 local refreshStartTime
-local function doRefresh()
-    local doDebug = tbug.doDebug
-    if not g_needRefresh then return end
-    if g_refreshRunning then
-        if tbug.doDebug then
-            d("tbug: _G Lookup refresh already active! Started: " .. tos(refreshStartTime ~= nil and refreshStartTime > 0 and os.date("%c", refreshStartTime)))
-        end
-        return
-    end
-    if LibAsync ~= nil and doDebug then
-        d("tbug: _G Lookup queued to LibAsync...")
-    end
-    refreshStartTime = GetTimeStamp()
-    g_refreshRunning = true
 
-    --Show the loading spinner
-    local globalInspector = tbug.getGlobalInspector(false)
-    if globalInspector ~= nil then
-        --d("[Tbug]Global Inspector was found - Start of _G refresh")
-        globalInspector.g_refreshRunning = g_refreshRunning
-        hideLoadingSpinner(globalInspector.control, false)
+local function registerStaticEnum(enumKey, entries)
+    if not enumKey or enumKey == "" then return end
+    g_staticEnumKeys[enumKey] = true
+    local target = g_enums[enumKey]
+    for k, v in zo_insecureNext, entries do
+        target[k] = v
     end
+end
 
-    --d("[TBUG]doRefresh")
+local function ensureStaticEnums()
+    if g_staticEnumsInitialized then return end
+    g_staticEnumsInitialized = true
+
+    registerStaticEnum(keyToEnums["point"], {
+        [BOTTOM] = "BOTTOM", [BOTTOMLEFT] = "BOTTOMLEFT", [BOTTOMRIGHT] = "BOTTOMRIGHT",
+        [CENTER] = "CENTER", [LEFT] = "LEFT", [RIGHT] = "RIGHT",
+        [TOP] = "TOP", [TOPLEFT] = "TOPLEFT", [TOPRIGHT] = "TOPRIGHT",
+    })
+    registerStaticEnum(keyToEnums["actorCategories"], {
+        [GAMEPLAY_ACTOR_CATEGORY_PLAYER] = "GAMEPLAY_ACTOR_CATEGORY_PLAYER",
+        [GAMEPLAY_ACTOR_CATEGORY_COMPANION] = "GAMEPLAY_ACTOR_CATEGORY_COMPANION",
+    })
+    registerStaticEnum(keyToEnums["anchorConstrains"], {
+        [ANCHOR_CONSTRAINS_X] = "ANCHOR_CONSTRAINS_X",
+        [ANCHOR_CONSTRAINS_XY] = "ANCHOR_CONSTRAINS_XY",
+        [ANCHOR_CONSTRAINS_Y] = "ANCHOR_CONSTRAINS_Y",
+    })
+    registerStaticEnum(keyToEnums["type"], {
+        [CT_INVALID_TYPE] = "CT_INVALID_TYPE", [CT_CONTROL] = "CT_CONTROL", [CT_LABEL] = "CT_LABEL",
+        [CT_DEBUGTEXT] = "CT_DEBUGTEXT", [CT_TEXTURE] = "CT_TEXTURE", [CT_TOPLEVELCONTROL] = "CT_TOPLEVELCONTROL",
+        [CT_ROOT_WINDOW] = "CT_ROOT_WINDOW", [CT_TEXTBUFFER] = "CT_TEXTBUFFER", [CT_BUTTON] = "CT_BUTTON",
+        [CT_STATUSBAR] = "CT_STATUSBAR", [CT_EDITBOX] = "CT_EDITBOX", [CT_COOLDOWN] = "CT_COOLDOWN",
+        [CT_TOOLTIP] = "CT_TOOLTIP", [CT_SCROLL] = "CT_SCROLL", [CT_SLIDER] = "CT_SLIDER",
+        [CT_BACKDROP] = "CT_BACKDROP", [CT_MAPDISPLAY] = "CT_MAPDISPLAY", [CT_COLORSELECT] = "CT_COLORSELECT",
+        [CT_LINE] = "CT_LINE", [CT_COMPASS] = "CT_COMPASS", [CT_TEXTURECOMPOSITE] = "CT_TEXTURECOMPOSITE",
+        [CT_POLYGON] = "CT_POLYGON", [CT_VECTOR] = "CT_VECTOR", [CT_CANVAS] = "CT_CANVAS",
+    })
+    registerStaticEnum(keyToEnums["layer"], {
+        [DL_BACKGROUND] = "DL_BACKGROUND", [DL_CONTROLS] = "DL_CONTROLS",
+        [DL_OVERLAY] = "DL_OVERLAY", [DL_TEXT] = "DL_TEXT",
+    })
+    registerStaticEnum(keyToEnums["tier"], {
+        [DT_LOW] = "DT_LOW", [DT_MEDIUM] = "DT_MEDIUM", [DT_HIGH] = "DT_HIGH", [DT_PARENT] = "DT_PARENT",
+    })
+    registerStaticEnum("TradeParticipant", {
+        [TRADE_ME] = "TRADE_ME", [TRADE_THEM] = "TRADE_THEM",
+    })
+    registerStaticEnum(keyToEnums["horizontalAlignment"], {
+        [TEXT_ALIGN_LEFT] = "TEXT_ALIGN_LEFT", [TEXT_ALIGN_CENTER] = "TEXT_ALIGN_CENTER", [TEXT_ALIGN_RIGHT] = "TEXT_ALIGN_RIGHT",
+    })
+    registerStaticEnum(keyToEnums["verticalAlignment"], {
+        [TEXT_ALIGN_CENTER] = "TEXT_ALIGN_CENTER", [TEXT_ALIGN_TOP] = "TEXT_ALIGN_TOP", [TEXT_ALIGN_BOTTOM] = "TEXT_ALIGN_BOTTOM",
+    })
+    registerStaticEnum(keyToEnums["modifyTextType"], {
+        [TEXT_TYPE_ALL] = "TEXT_TYPE_ALL", [TEXT_TYPE_PASSWORD] = "TEXT_TYPE_PASSWORD",
+        [TEXT_TYPE_NUMERIC] = "TEXT_TYPE_NUMERIC", [TEXT_TYPE_NUMERIC_UNSIGNED_INT] = "TEXT_TYPE_NUMERIC_UNSIGNED_INT",
+        [TEXT_TYPE_ALPHABETIC] = "TEXT_TYPE_ALPHABETIC", [TEXT_TYPE_ALPHABETIC_NO_FULLWIDTH_LATIN] = "TEXT_TYPE_ALPHABETIC_NO_FULLWIDTH_LATIN",
+    })
+    registerStaticEnum(keyToEnums["addressMode"], {
+        [TEX_MODE_CLAMP] = "TEX_MODE_CLAMP", [TEX_MODE_WRAP] = "TEX_MODE_WRAP",
+    })
+    registerStaticEnum(keyToEnums["blendMode"], {
+        [TEX_BLEND_MODE_ALPHA] = "TEX_BLEND_MODE_ALPHA", [TEX_BLEND_MODE_ADD] = "TEX_BLEND_MODE_ADD",
+        [TEX_BLEND_MODE_COLOR_DODGE] = "TEX_BLEND_MODE_COLOR_DODGE",
+    })
+    registerStaticEnum(keyToEnums["buttonState"], {
+        [BSTATE_NORMAL] = "BSTATE_NORMAL", [BSTATE_PRESSED] = "BSTATE_PRESSED",
+        [BSTATE_DISABLED] = "BSTATE_DISABLED", [BSTATE_DISABLED_PRESSED] = "BSTATE_DISABLED_PRESSED",
+    })
+    registerStaticEnum(keyToEnums["bagId"], {
+        [BAG_WORN] = "BAG_WORN", [BAG_BACKPACK] = "BAG_BACKPACK", [BAG_BANK] = "BAG_BANK",
+        [BAG_GUILDBANK] = "BAG_GUILDBANK", [BAG_BUYBACK] = "BAG_BUYBACK", [BAG_VIRTUAL] = "BAG_VIRTUAL",
+        [BAG_SUBSCRIBER_BANK] = "BAG_SUBSCRIBER_BANK", [BAG_HOUSE_BANK_ONE] = "BAG_HOUSE_BANK_ONE",
+        [BAG_HOUSE_BANK_TWO] = "BAG_HOUSE_BANK_TWO", [BAG_HOUSE_BANK_THREE] = "BAG_HOUSE_BANK_THREE",
+        [BAG_HOUSE_BANK_FOUR] = "BAG_HOUSE_BANK_FOUR", [BAG_HOUSE_BANK_FIVE] = "BAG_HOUSE_BANK_FIVE",
+        [BAG_HOUSE_BANK_SIX] = "BAG_HOUSE_BANK_SIX", [BAG_HOUSE_BANK_SEVEN] = "BAG_HOUSE_BANK_SEVEN",
+        [BAG_HOUSE_BANK_EIGHT] = "BAG_HOUSE_BANK_EIGHT", [BAG_HOUSE_BANK_NINE] = "BAG_HOUSE_BANK_NINE",
+        [BAG_HOUSE_BANK_TEN] = "BAG_HOUSE_BANK_TEN", [BAG_COMPANION_WORN] = "BAG_COMPANION_WORN",
+        [BAG_FURNITURE_VAULT] = "BAG_FURNITURE_VAULT", [BAG_VENGEANCE] = "BAG_VENGEANCE",
+    })
+
+    tbug.filterComboboxFilterTypesPerPanel = tbug.filterComboboxFilterTypesPerPanel or {}
+    tbug.filterComboboxFilterTypesPerPanel[getTBUGGlobalInspectorPanelIdByName("controls")] = g_enums[keyToEnums["type"]]
+end
+
+local function isLibraryGlobal(name, valueType)
+    if valueType == tableType then
+        return type(name) == stringType and (strlower(strsub(name, 1, 3)) == libraryPrefixComparisonVar)
+    end
+    return false
+end
+
+local function doRefreshObjects()
+    if not g_objectsNeedRefresh or g_objectsRefreshRunning then return end
+    g_objectsRefreshRunning = true
+
     ZO_ClearTable(g_objects)
-    ZO_ClearTable(g_tmpStringIds)
     ZO_ClearTable(tbug.functionsItemLink)
     ZO_ClearTable(tbug.functionsItemLinkSorted)
-
-    tbug.foreachValue(g_enums, ZO_ClearTable)
-    tbug.foreachValue(g_tmpGroups, ZO_ClearTable)
-
-    local function isLibraryGlobal(name, valueType)
-        if valueType == tableType then
-            -- Check if the name starts with "Lib", "LIB" or "lib"
-            return type(name) == stringType and (strlower(strsub(name, 1, 3)) == libraryPrefixComparisonVar) --"lib"
-        end
-        return false
-    end
-
-    local function processLibraryGlobal(name, lib, valueType)
-        doRefreshLib(name, lib)
-    end
 
     for k, v in zo_insecureNext, _G do
         local valueType = type(v)
         if isObjectType[valueType] then
             if type(k) == stringType then
                 mapObject(k, v)
-                -- Check for library globals
-                if isLibraryGlobal(k, valueType) then processLibraryGlobal(k, v) end
+                if isLibraryGlobal(k, valueType) then
+                    doRefreshLib(k, v)
+                end
             end
-            --Add *itemlink* functions to lookup table
-            if valueType == functionType then checkIfItemLinkFunc(k, v) end
-        elseif valueType == numberType and type(k) == stringType then
-            local firstLetter = strbyte(k, 1)
-            if not (firstLetter < 65 or firstLetter > 90) then mapEnum(k, v) end
+            if valueType == functionType then
+                checkIfItemLinkFunc(k, v)
+            end
         end
     end
 
     sortItemLinkFunctions()
 
-    --Libraries: With deprecated LibStub
     if LibStub and LibStub.libs then
         doRefreshLib("LibStub", LibStub)
         for libName, lib in zo_insecureNext, LibStub.libs do
@@ -405,424 +468,266 @@ local function doRefresh()
         end
     end
 
-    --Enumerations for right click contextMenus to choose from
-    local enumAnchorPosition = g_enums[keyToEnums["point"]]
-    enumAnchorPosition[BOTTOM] = "BOTTOM"
-    enumAnchorPosition[BOTTOMLEFT] = "BOTTOMLEFT"
-    enumAnchorPosition[BOTTOMRIGHT] = "BOTTOMRIGHT"
-    enumAnchorPosition[CENTER] = "CENTER"
-    enumAnchorPosition[LEFT] = "LEFT"
-    enumAnchorPosition[RIGHT] = "RIGHT"
-    enumAnchorPosition[TOP] = "TOP"
-    enumAnchorPosition[TOPLEFT] = "TOPLEFT"
-    enumAnchorPosition[TOPRIGHT] = "TOPRIGHT"
-    --enumAnchorPosition[NONE] = "NONE"
+    g_objectsNeedRefresh = false
+    g_objectsRefreshRunning = false
+end
 
-    local enumActorCategories = g_enums[keyToEnums["actorCategories"]] --GameplayActorCategories
-    enumActorCategories[GAMEPLAY_ACTOR_CATEGORY_PLAYER]  = "GAMEPLAY_ACTOR_CATEGORY_PLAYER"
-    enumActorCategories[GAMEPLAY_ACTOR_CATEGORY_COMPANION] = "GAMEPLAY_ACTOR_CATEGORY_COMPANION"
+local function finalizeDynamicEnums(globalInspector, doDebug, start)
+    if specialEnumNoSubtables_subTables and not ZO_IsTableEmpty(specialEnumNoSubtables_subTables) then
+        for prefixWhichGotSubtables, subtableNames in pairs(specialEnumNoSubtables_subTables) do
+            local prefixWithoutLastUnderscore = strsub(prefixWhichGotSubtables, 1, -2)
+            g_enums[prefixWithoutLastUnderscore] = g_enums[prefixWithoutLastUnderscore] or {}
+            for _, subTablePrefixWithoutUnderscore in ipairs(subtableNames) do
+                local subTableData = g_enums[subTablePrefixWithoutUnderscore]
+                if subTableData ~= nil then
+                    for constantValue, constantName in pairs(subTableData) do
+                        if type(constantName) == stringType then
+                            g_enums[prefixWithoutLastUnderscore][constantValue] = constantName
+                        end
+                    end
+                end
+            end
+        end
+    end
 
-    local enumAnchorConstrains = g_enums[keyToEnums["anchorConstrains"]]
-    enumAnchorConstrains[ANCHOR_CONSTRAINS_X] = "ANCHOR_CONSTRAINS_X"
-    enumAnchorConstrains[ANCHOR_CONSTRAINS_XY] = "ANCHOR_CONSTRAINS_XY"
-    enumAnchorConstrains[ANCHOR_CONSTRAINS_Y] = "ANCHOR_CONSTRAINS_Y"
+    local alreadyCheckedValues = {}
+    for k, v in pairs(keyToSpecialEnum) do
+        if not alreadyCheckedValues[v] then
+            alreadyCheckedValues[v] = true
+            local tmpGroupEntry = keyToSpecialEnumTmpGroupKey[k]
+            local selectedTmpGroupTable = tmpGroupEntry ~= nil and g_tmpGroups[tmpGroupEntry] or nil
+            if selectedTmpGroupTable ~= nil then
+                makeEnumWithMinMaxAndIterationExclusion(selectedTmpGroupTable, v, k)
+            end
+        end
+    end
 
-    local enumControlTypes = g_enums[keyToEnums["type"]]
-    enumControlTypes[CT_INVALID_TYPE] = "CT_INVALID_TYPE"
-    enumControlTypes[CT_CONTROL] = "CT_CONTROL"
-    enumControlTypes[CT_LABEL] = "CT_LABEL"
-    enumControlTypes[CT_DEBUGTEXT] = "CT_DEBUGTEXT"
-    enumControlTypes[CT_TEXTURE] = "CT_TEXTURE"
-    enumControlTypes[CT_TOPLEVELCONTROL] = "CT_TOPLEVELCONTROL"
-    enumControlTypes[CT_ROOT_WINDOW] = "CT_ROOT_WINDOW"
-    enumControlTypes[CT_TEXTBUFFER] = "CT_TEXTBUFFER"
-    enumControlTypes[CT_BUTTON] = "CT_BUTTON"
-    enumControlTypes[CT_STATUSBAR] = "CT_STATUSBAR"
-    enumControlTypes[CT_EDITBOX] = "CT_EDITBOX"
-    enumControlTypes[CT_COOLDOWN] = "CT_COOLDOWN"
-    enumControlTypes[CT_TOOLTIP] = "CT_TOOLTIP"
-    enumControlTypes[CT_SCROLL] = "CT_SCROLL"
-    enumControlTypes[CT_SLIDER] = "CT_SLIDER"
-    enumControlTypes[CT_BACKDROP] = "CT_BACKDROP"
-    enumControlTypes[CT_MAPDISPLAY] = "CT_MAPDISPLAY"
-    enumControlTypes[CT_COLORSELECT] = "CT_COLORSELECT"
-    enumControlTypes[CT_LINE] = "CT_LINE"
-    enumControlTypes[CT_COMPASS] = "CT_COMPASS"
-    enumControlTypes[CT_TEXTURECOMPOSITE] = "CT_TEXTURECOMPOSITE"
-    enumControlTypes[CT_POLYGON] = "CT_POLYGON"
-    enumControlTypes[CT_VECTOR] = "CT_VECTOR"
-    enumControlTypes[CT_CANVAS] = "CT_CANVAS"
+    local enumStringId = g_enums["SI"]
+    for v, k in zo_insecureNext, g_tmpStringIds do
+        if k then
+            enumStringId[v] = k
+        end
+    end
 
-    local enumDrawLayer = g_enums[keyToEnums["layer"]]
-    enumDrawLayer[DL_BACKGROUND]    = "DL_BACKGROUND"
-    enumDrawLayer[DL_CONTROLS]      = "DL_CONTROLS"
-    enumDrawLayer[DL_OVERLAY]       = "DL_OVERLAY"
-    enumDrawLayer[DL_TEXT]          = "DL_TEXT"
+    ZO_ClearTable(enumsContextMenuCache)
+    g_enumsNeedRefresh = false
+    g_enumsRefreshRunning = false
 
-    local enumDrawTier = g_enums[keyToEnums["tier"]]
-    enumDrawTier[DT_LOW]    = "DT_LOW"
-    enumDrawTier[DT_MEDIUM] = "DT_MEDIUM"
-    enumDrawTier[DT_HIGH]   = "DT_HIGH"
-    enumDrawTier[DT_PARENT] = "DT_PARENT"
+    if globalInspector ~= nil then
+        globalInspector.g_refreshRunning = false
+        hideLoadingSpinner(globalInspector.control, true)
+    end
 
-    local enumTradeParticipant = g_enums["TradeParticipant"]
-    enumTradeParticipant[TRADE_ME]      = "TRADE_ME"
-    enumTradeParticipant[TRADE_THEM]    = "TRADE_THEM"
+    for panel in zo_insecureNext, g_pendingEnumPanels do
+        if panel and panel.list and panel.control and not panel.control:IsHidden() then
+            ZO_ScrollList_RefreshVisible(panel.list)
+        end
+    end
+    ZO_ClearTable(g_pendingEnumPanels)
 
-    local enumTextAlignHor = g_enums[keyToEnums["horizontalAlignment"]]
-    enumTextAlignHor[TEXT_ALIGN_LEFT] =    "TEXT_ALIGN_LEFT"
-    enumTextAlignHor[TEXT_ALIGN_CENTER] =  "TEXT_ALIGN_CENTER"
-    enumTextAlignHor[TEXT_ALIGN_RIGHT] =   "TEXT_ALIGN_RIGHT"
+    local pendingCtx = g_pendingEnumContextMenu
+    g_pendingEnumContextMenu = nil
+    if pendingCtx and pendingCtx.row and pendingCtx.row.control and not pendingCtx.row.control:IsHidden() then
+        tbug.buildRowContextMenuData(pendingCtx.panel, pendingCtx.row, pendingCtx.data, pendingCtx.isKey, pendingCtx.mouseIsOverRightKey)
+    end
 
-    local enumTextAlignVer = g_enums[keyToEnums["verticalAlignment"]]
-    enumTextAlignVer[TEXT_ALIGN_CENTER] =  "TEXT_ALIGN_CENTER"
-    enumTextAlignVer[TEXT_ALIGN_TOP] =     "TEXT_ALIGN_TOP"
-    enumTextAlignVer[TEXT_ALIGN_BOTTOM] =  "TEXT_ALIGN_BOTTOM"
+    if doDebug and start then
+        df("tbug: LibAsync dynamic ENUM generation finished after %ims", GetGameTimeMilliseconds() - start)
+    end
+end
 
-    local enumTextType = g_enums[keyToEnums["modifyTextType"]]
-    enumTextType[TEXT_TYPE_ALL] =                           "TEXT_TYPE_ALL"
-    enumTextType[TEXT_TYPE_PASSWORD] =                      "TEXT_TYPE_PASSWORD"
-    enumTextType[TEXT_TYPE_NUMERIC] =                       "TEXT_TYPE_NUMERIC"
-    enumTextType[TEXT_TYPE_NUMERIC_UNSIGNED_INT] =          "TEXT_TYPE_NUMERIC_UNSIGNED_INT"
-    enumTextType[TEXT_TYPE_ALPHABETIC] =                    "TEXT_TYPE_ALPHABETIC"
-    enumTextType[TEXT_TYPE_ALPHABETIC_NO_FULLWIDTH_LATIN] = "TEXT_TYPE_ALPHABETIC_NO_FULLWIDTH_LATIN"
+local function doRefreshEnums()
+    if not g_enumsNeedRefresh or g_enumsRefreshRunning then return end
+    if tbug.savedVars and tbug.savedVars.enableDynamicEnums == false then return end
 
-    --local enumTextWrapMode = g_enums[keyToEnums["wrapMode"]]
-    --enumTextWrapMode[TEXT_WRAP_MODE_TRUNCATE] = "TEXT_WRAP_MODE_TRUNCATE"
-    --enumTextWrapMode[TEXT_WRAP_MODE_ELLIPSIS] = "TEXT_WRAP_MODE_ELLIPSIS"
+    ensureStaticEnums()
+    local doDebug = tbug.doDebug
+    refreshStartTime = GetTimeStamp()
+    g_enumsRefreshRunning = true
 
-    local enumTexMode = g_enums[keyToEnums["addressMode"]]
-    enumTexMode[TEX_MODE_CLAMP] = "TEX_MODE_CLAMP"
-    enumTexMode[TEX_MODE_WRAP] = "TEX_MODE_WRAP"
+    local globalInspector = tbug.getGlobalInspector(false)
+    if globalInspector ~= nil then
+        globalInspector.g_refreshRunning = true
+        hideLoadingSpinner(globalInspector.control, false)
+    end
 
-    local enumTexBlendMode = g_enums[keyToEnums["blendMode"]]
-    enumTexBlendMode[TEX_BLEND_MODE_ALPHA] = "TEX_BLEND_MODE_ALPHA"
-    enumTexBlendMode[TEX_BLEND_MODE_ADD] = "TEX_BLEND_MODE_ADD"
-    enumTexBlendMode[TEX_BLEND_MODE_COLOR_DODGE] = "TEX_BLEND_MODE_COLOR_DODGE"
+    ZO_ClearTable(g_tmpStringIds)
+    ZO_ClearTable(specialEnumNoSubtables_subTables)
+    tbug.foreachValue(g_tmpGroups, ZO_ClearTable)
 
-    local enumButtonState = g_enums[keyToEnums["buttonState"]]
-    enumButtonState[BSTATE_NORMAL] = "BSTATE_NORMAL"
-    enumButtonState[BSTATE_PRESSED] = "BSTATE_PRESSED"
-    enumButtonState[BSTATE_DISABLED] = "BSTATE_DISABLED"
-    enumButtonState[BSTATE_DISABLED_PRESSED] = "BSTATE_DISABLED_PRESSED"
+    for k, v in zo_insecureNext, _G do
+        if type(v) == numberType and type(k) == stringType then
+            local firstLetter = strbyte(k, 1)
+            if not (firstLetter < 65 or firstLetter > 90) then
+                mapEnum(k, v)
+            end
+        end
+    end
 
-    local enumBags = g_enums[keyToEnums["bagId"]] --Bags
-    enumBags[BAG_WORN]              = "BAG_WORN"
-    enumBags[BAG_BACKPACK]          = "BAG_BACKPACK"
-    enumBags[BAG_BANK]              = "BAG_BANK"
-    enumBags[BAG_GUILDBANK]         = "BAG_GUILDBANK"
-    enumBags[BAG_BUYBACK]           = "BAG_BUYBACK"
-    enumBags[BAG_VIRTUAL]           = "BAG_VIRTUAL"
-    enumBags[BAG_SUBSCRIBER_BANK]   = "BAG_SUBSCRIBER_BANK"
-    enumBags[BAG_HOUSE_BANK_ONE]    = "BAG_HOUSE_BANK_ONE"
-    enumBags[BAG_HOUSE_BANK_TWO]    = "BAG_HOUSE_BANK_TWO"
-    enumBags[BAG_HOUSE_BANK_THREE]  = "BAG_HOUSE_BANK_THREE"
-    enumBags[BAG_HOUSE_BANK_FOUR]   = "BAG_HOUSE_BANK_FOUR"
-    enumBags[BAG_HOUSE_BANK_FIVE]   = "BAG_HOUSE_BANK_FIVE"
-    enumBags[BAG_HOUSE_BANK_SIX]    = "BAG_HOUSE_BANK_SIX"
-    enumBags[BAG_HOUSE_BANK_SEVEN]  = "BAG_HOUSE_BANK_SEVEN"
-    enumBags[BAG_HOUSE_BANK_EIGHT]  = "BAG_HOUSE_BANK_EIGHT"
-    enumBags[BAG_HOUSE_BANK_NINE]   = "BAG_HOUSE_BANK_NINE"
-    enumBags[BAG_HOUSE_BANK_TEN]    = "BAG_HOUSE_BANK_TEN"
-    enumBags[BAG_COMPANION_WORN]    = "BAG_COMPANION_WORN"
-    enumBags[BAG_FURNITURE_VAULT]   = "BAG_FURNITURE_VAULT"
-    enumBags[BAG_VENGEANCE]         = "BAG_VENGEANCE"
+    local explicitEnums = {
+        { "ANIMATION_", "ANIMATION_PLAYBACK_" }, { "ATTRIBUTE_", "ATTRIBUTE_BAR_STATE_" },
+        { "ATTRIBUTE_", "ATTRIBUTE_TOOLTIP_COLOR_" }, { "ATTRIBUTE_", "ATTRIBUTE_VISUAL_" },
+        { "BUFF_", "BUFF_TYPE_COLOR_" }, { "CD_", "CD_TIME_TYPE_" },
+        { "CHAT_", "CHAT_CATEGORY_HEADER_" }, { "EVENT_", "EVENT_REASON_" },
+        { "GAME_", "GAME_CREDITS_ENTRY_TYPE_" }, { "GAME_", "GAME_NAVIGATION_TYPE_" },
+        { "GUILD_", "GUILD_HISTORY_ALLIANCE_WAR_" }, { "INVENTORY_", "INVENTORY_UPDATE_REASON_" },
+        { "JUSTICE_", "JUSTICE_SKILL_" }, { "MOVEMENT_", "MOVEMENT_CONTROLLER_DIRECTION_" },
+        { "NOTIFICATIONS_", "NOTIFICATIONS_MENU_OPENED_FROM_" }, { "OBJECTIVE_", "OBJECTIVE_CONTROL_EVENT_" },
+        { "OBJECTIVE_", "OBJECTIVE_CONTROL_STATE_" }, { "OPTIONS_", "OPTIONS_CUSTOM_SETTING_" },
+        { "PPB_", "PPB_CLASS_" }, { "RIDING_", "RIDING_TRAIN_SOURCE_" },
+        { "STAT_", "STAT_BONUS_OPTION_" }, { "STAT_", "STAT_SOFT_CAP_OPTION_" },
+        { "STAT_", "STAT_VALUE_COLOR_" }, { "TRADING_", "TRADING_HOUSE_SORT_LISTING_" },
+    }
+    for _, pair in ipairs(explicitEnums) do
+        makeEnum(g_tmpGroups[pair[1]], pair[2])
+    end
 
-
-    -- some enumerations share prefix with other unrelated constants,
-    -- making them difficult to isolate;
-    -- extract these known trouble-makers explicitly
-    makeEnum(g_tmpGroups["ANIMATION_"],     "ANIMATION_PLAYBACK_")
-    makeEnum(g_tmpGroups["ATTRIBUTE_"],     "ATTRIBUTE_BAR_STATE_")
-    makeEnum(g_tmpGroups["ATTRIBUTE_"],     "ATTRIBUTE_TOOLTIP_COLOR_")
-    makeEnum(g_tmpGroups["ATTRIBUTE_"],     "ATTRIBUTE_VISUAL_")
-    makeEnum(g_tmpGroups["BUFF_"],          "BUFF_TYPE_COLOR_")
-    makeEnum(g_tmpGroups["CD_"],            "CD_TIME_TYPE_")
-    makeEnum(g_tmpGroups["CHAT_"],          "CHAT_CATEGORY_HEADER_")
-    makeEnum(g_tmpGroups["EVENT_"],         "EVENT_REASON_")
-    makeEnum(g_tmpGroups["GAME_"],          "GAME_CREDITS_ENTRY_TYPE_")
-    makeEnum(g_tmpGroups["GAME_"],          "GAME_NAVIGATION_TYPE_")
-    makeEnum(g_tmpGroups["GUILD_"],         "GUILD_HISTORY_ALLIANCE_WAR_")
-    makeEnum(g_tmpGroups["INVENTORY_"],     "INVENTORY_UPDATE_REASON_")
-    makeEnum(g_tmpGroups["JUSTICE_"],       "JUSTICE_SKILL_")
-    makeEnum(g_tmpGroups["MOVEMENT_"],      "MOVEMENT_CONTROLLER_DIRECTION_")
-    makeEnum(g_tmpGroups["NOTIFICATIONS_"], "NOTIFICATIONS_MENU_OPENED_FROM_")
-    makeEnum(g_tmpGroups["OBJECTIVE_"],     "OBJECTIVE_CONTROL_EVENT_")
-    makeEnum(g_tmpGroups["OBJECTIVE_"],     "OBJECTIVE_CONTROL_STATE_")
-    makeEnum(g_tmpGroups["OPTIONS_"],       "OPTIONS_CUSTOM_SETTING_")
-    makeEnum(g_tmpGroups["PPB_"],           "PPB_CLASS_")
-    makeEnum(g_tmpGroups["RIDING_"],        "RIDING_TRAIN_SOURCE_")
-    makeEnum(g_tmpGroups["STAT_"],          "STAT_BONUS_OPTION_")
-    makeEnum(g_tmpGroups["STAT_"],          "STAT_SOFT_CAP_OPTION_")
-    makeEnum(g_tmpGroups["STAT_"],          "STAT_VALUE_COLOR_")
-    makeEnum(g_tmpGroups["TRADING_"],       "TRADING_HOUSE_SORT_LISTING_")
-
-
-    --LibAsync is not provided?
     if libAS == nil then
-        --Transfer the tmpGroups of constants to the enumerations table, using the tmpGroups prefix e.g. SPECIALIZED_ and
-        --checking for + creating subTables like SPECIALIZED_ITEMTYPE etc.
-        --Enum entries at least need 2 constants entries in the g_tmpKeys or it will fail to create a new subTable
-        for prefix, group in zo_insecureNext , g_tmpGroups do
+        for prefix, group in zo_insecureNext, g_tmpGroups do
             repeat
                 local final = true
-                for k, _ in zo_insecureNext , group do
-                    -- find the shortest prefix that yields distinct values
+                for k, _ in zo_insecureNext, group do
                     local p, f = prefix, false
-                    --Make the enum entry now and remove g_tmpGroups constant entry (set = nil) -> to prevent endless loop!
                     while not makeEnum(group, p, 2, true) do
-                        --Creates subTables at "_", e.g. SPECIALIZED_ITEMTYPE, SPECIALIZED_ITEMTYP_ARMOR, ...
                         local _, me = strfind(k, "[^_]_", #p + 1)
-                        if not me then
-                            f = final
-                            break
-                        end
+                        if not me then f = final break end
                         p = strsub(k, 1, me)
                     end
                     final = f
                 end
             until final
         end
-
-        --Create the 1table for the before split subtables -> like SPECIALIZED_ITEMTYPE_ again now
-        -->Loop all the relevant subtables
-        if specialEnumNoSubtables_subTables and not ZO_IsTableEmpty(specialEnumNoSubtables_subTables) then
-            for prefixWhichGotSubtables, subtableNames in pairs(specialEnumNoSubtables_subTables) do
-                local prefixWithoutLastUnderscore = strsub(prefixWhichGotSubtables, 1, -2)
-                --d(">>combining subtables to 1 table: " ..tos(prefixWithoutLastUnderscore))
-                g_enums[prefixWithoutLastUnderscore] = g_enums[prefixWithoutLastUnderscore] or {}
-                for _, subTablePrefixWithoutUnderscore in ipairs(subtableNames) do
-                    --d(">>>subtable name: " ..tos(subTablePrefixWithoutUnderscore))
-                    local subTableData = g_enums[subTablePrefixWithoutUnderscore]
-                    if subTableData ~= nil then
-                        for constantValue, constantName in pairs(subTableData) do
-                            --d(">>>>copied constant from subtable: " ..tos(constantName) .. " (" .. tos(constantValue) ..")")
-                            if type(constantName) == stringType then
-                                g_enums[prefixWithoutLastUnderscore][constantValue] = constantName
-                            end
-                        end
-                    end
-                end
-            end
-        end
-
-        --For the Special cRightKey entries at tableInspector
-        local alreadyCheckedValues = {}
-        for k, v in pairs(keyToSpecialEnum) do
-            if not alreadyCheckedValues[v] then
-                alreadyCheckedValues[v] = true
-                local tmpGroupEntry = keyToSpecialEnumTmpGroupKey[k]
-                local selectedTmpGroupTable = tmpGroupEntry ~= nil and g_tmpGroups[tmpGroupEntry] or nil
-                if selectedTmpGroupTable ~= nil then
-                    --d("~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~")
-                    --d(">>group: " ..tos(selectedTmpGroupTable))
-                    makeEnumWithMinMaxAndIterationExclusion(selectedTmpGroupTable, v, k)
-                end
-            end
-        end
-
-        --Strings in _G.EsoStrings
-        local enumStringId = g_enums["SI"]
-        for v, k in zo_insecureNext, g_tmpStringIds do
-            if k then
-                enumStringId[v] = k
-            end
-        end
-
-        --Prepare the entries for the filterCombobox at the global inspector
-        tbug.filterComboboxFilterTypesPerPanel = {}
-        local filterComboboxFilterTypesPerPanel = tbug.filterComboboxFilterTypesPerPanel
-        --"Controls" panel
-        filterComboboxFilterTypesPerPanel[getTBUGGlobalInspectorPanelIdByName("controls")] = g_enums[keyToEnums["type"]] --ZO_ShallowTableCopy(g_enums[keyToEnums["type"]]) --CT_CONTROL, at "controls" tab
-
-        g_needRefresh = false
-        g_refreshRunning = false
-
-        if globalInspector ~= nil then
-            globalInspector.g_refreshRunning = g_refreshRunning
-            hideLoadingSpinner(globalInspector.control, true)
-        end
-
+        finalizeDynamicEnums(globalInspector, doDebug, GetGameTimeMilliseconds())
     else
-        --LibAsync IS provided?
-        --Examples
-
         local start = GetGameTimeMilliseconds()
         local task = libAS:Create("TBug_task-_G_ENUMs_Parse")
-        local start2
-
         local enumError = false
 
-
         task:For(zo_insecureNext, g_tmpGroups):Do(function(prefix, group)
-            --d("prefix: " .. tos(prefix).. "; group: " ..tos(group))
-            --Transfer the tmpGroups of constants to the enumerations table, using the tmpGroups prefix e.g. SPECIALIZED_ and
-            --checking for + creating subTables like SPECIALIZED_ITEMTYPE etc.
-            --Enum entries at least need 2 constants entries in the g_tmpKeys or it will fail to create a new subTable
-            --for prefix, group in zo_insecureNext , g_tmpGroups do
-
-            local i = 0
-            local final = true
-
-            task:While(function() return final == true and i < 15000 end):Do(function() --repeat until final is changed to false -> max 15000 loops to prevent an endless loop
-                --d(">loop #" ..tostring(i) .. ", final: " .. tostring(final))
-                --repeat
-                i = i + 1 --security varibale to prevent an endless while loop
-                --for k, _ in zo_insecureNext , group do
-                task:For(zo_insecureNext, group):Do(function(k, v)
+            local i, final = 0, true
+            task:While(function() return final == true and i < 15000 end):Do(function()
+                i = i + 1
+                task:For(zo_insecureNext, group):Do(function(k, _)
                     local doAbort = false
-                    --final = true
-
-                    -- find the shortest prefix that yields distinct values
                     local p, f = prefix, false
-                    --Make the enum entry now and remove g_tmpGroups constant entry (set = nil) -> to prevent endless loop!
                     task:While(function()
-                        if doAbort == true then
-                            --d("<<ABORT while now!")
-                            doAbort = false
-                            return false
-                        else
-                            return not makeEnum(group, p, 2, true)
-                        end
+                        if doAbort then doAbort = false return false end
+                        return not makeEnum(group, p, 2, true)
                     end):Do(function()
-                        --while not makeEnum(group, p, 2, true) do
-                        --Creates subTables at "_", e.g. SPECIALIZED_ITEMTYPE, SPECIALIZED_ITEMTYP_ARMOR, ...
                         local _, me = strfind(k, "[^_]_", #p + 1)
-                        if not me then
-                            f = final
-                            --d("<Breaking the inner loop: " ..tostring(k) .. ", f: " .. tostring(f))
-                            --break --break inner while loop
-                            doAbort = true
-                        end
-                        if doAbort == false then
-                            p = strsub(k, 1, me)
-                        end
+                        if not me then f = final doAbort = true else p = strsub(k, 1, me) end
                     end)
                     final = f
-                    --end
                 end)
-                --until final
-                --end
             end)
-        end):Then(function(p_task)
-            --d(">>next steps - final was false!")
-            --start2 = GetGameTimeMilliseconds()
-            --df("tbug: LibAsync global ENUM groups generation took %ims", start2 - start)
-
-            --Transfer the special ENUM subtables back to 1
-            --Create special enmus
-            --Add the SI string value enums
-
-            --Create the 1table for the before split subtables -> like SPECIALIZED_ITEMTYPE_ again now
-            -->Loop all the relevant subtables
-            if not ZO_IsTableEmpty(specialEnumNoSubtables_subTables) then
-                for prefixWhichGotSubtables, subtableNames in pairs(specialEnumNoSubtables_subTables) do
-                    local prefixWithoutLastUnderscore = strsub(prefixWhichGotSubtables, 1, -2)
-                    --d(">>combining subtables to 1 table: " ..tos(prefixWithoutLastUnderscore))
-                    g_enums[prefixWithoutLastUnderscore] = g_enums[prefixWithoutLastUnderscore] or {}
-                    for _, subTablePrefixWithoutUnderscore in ipairs(subtableNames) do
-                        --d(">>>subtable name: " ..tos(subTablePrefixWithoutUnderscore))
-                        local subTableData = g_enums[subTablePrefixWithoutUnderscore]
-                        if subTableData ~= nil then
-                            for constantValue, constantName in pairs(subTableData) do
-                                --d(">>>>copied constant from subtable: " ..tos(constantName) .. " (" .. tos(constantValue) ..")")
-                                if type(constantName) == stringType then
-                                    g_enums[prefixWithoutLastUnderscore][constantValue] = constantName
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-        end):Then(function(p_task)
-            --For the Special cRightKey entries at tableInspector
-            local alreadyCheckedValues = {}
-            for k, v in pairs(keyToSpecialEnum) do
-                if not alreadyCheckedValues[v] then
-                    alreadyCheckedValues[v] = true
-                    local tmpGroupEntry = keyToSpecialEnumTmpGroupKey[k]
-                    local selectedTmpGroupTable = tmpGroupEntry ~= nil and g_tmpGroups[tmpGroupEntry] or nil
-                    if selectedTmpGroupTable ~= nil then
-                        --d("~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~")
-                        --d(">>tmpGroupEntry: " ..tos(tmpGroupEntry))
-                        makeEnumWithMinMaxAndIterationExclusion(selectedTmpGroupTable, v, k)
-                    end
-                end
-            end
-
-        end):Then(function(p_task)
-            --Strings in _G.EsoStrings
-            local enumStringId = g_enums["SI"]
-            for v, k in zo_insecureNext, g_tmpStringIds do
-                if k then
-                    enumStringId[v] = k
-                end
-            end
-
-        end):Then(function(p_task)
-            --Prepare the entries for the filterCombobox at the global inspector
-            tbug.filterComboboxFilterTypesPerPanel = {}
-            local filterComboboxFilterTypesPerPanel = tbug.filterComboboxFilterTypesPerPanel
-            --"Controls" panel
-            filterComboboxFilterTypesPerPanel[getTBUGGlobalInspectorPanelIdByName("controls")] = g_enums[keyToEnums["type"]] --ZO_ShallowTableCopy(g_enums[keyToEnums["type"]]) --CT_CONTROL, at "controls" tab
-
-
-        end)
-            :OnError(function(p_task)
-            df("tbug: [ERROR] at LibAsync global ENUM generation. Took %ims", GetGameTimeMilliseconds() - start)
+        end):Then(function()
+            finalizeDynamicEnums(globalInspector, doDebug, start)
+        end):OnError(function()
             enumError = true
-        end)
-            :Finally(function(p_task)
-            --df("[Tbug]ENUM special and StringId generation took %ims", GetGameTimeMilliseconds() - start2)
-            if not enumError then
-                if doDebug then
-                    df("tbug: LibAsync global ENUM generation finished after %ims", GetGameTimeMilliseconds() - start)
+        end):Finally(function()
+            if enumError then
+                g_enumsNeedRefresh = true
+                g_enumsRefreshRunning = false
+                if globalInspector ~= nil then
+                    globalInspector.g_refreshRunning = false
+                    hideLoadingSpinner(globalInspector.control, true)
                 end
-                g_needRefresh = false
-            else
-                g_needRefresh = true
-            end
-
-            g_refreshRunning = false
-
-            if globalInspector ~= nil then
-                --d("[Tbug]Global Inspector was found - End of _G refresh")
-                globalInspector.g_refreshRunning = g_refreshRunning
-                hideLoadingSpinner(globalInspector.control, true)
             end
         end)
     end
+end
+
+local function doRefresh()
+    ensureStaticEnums()
+    doRefreshObjects()
+    doRefreshEnums()
 end
 tbug.doRefresh = doRefresh
 
+function tbug.isGlookupRunning()
+    return g_enumsRefreshRunning == true
+end
 
---Controls if the debug message after loading _G table should show in chat
-if DEBUG >= 1 then
-    --If LibAsync is enabled: Prepare the lookup tables etc for tbug already after addon load -> See file main.lua EVENT_ADD_ON_LOADED
-    if LibAsync == nil then
-        doRefresh = tbug.timed("tbug: _G Lookup refresh", doRefresh)
+function tbug.isDynamicEnumsEnabled()
+    return not (tbug.savedVars and tbug.savedVars.enableDynamicEnums == false)
+end
+
+function tbug.requestDynamicEnumsForPanel(panel)
+    if panel ~= nil then
+        g_pendingEnumPanels[panel] = true
+    end
+    if g_enumsNeedRefresh and not g_enumsRefreshRunning and tbug.isDynamicEnumsEnabled() then
+        doRefreshEnums()
     end
 end
 
+function tbug.setPendingEnumContextMenu(panel, row, data, isKey, mouseIsOverRightKey)
+    g_pendingEnumContextMenu = {
+        panel = panel, row = row, data = data,
+        isKey = isKey, mouseIsOverRightKey = mouseIsOverRightKey,
+    }
+end
+
+function tbug.resolveEnumTable(rawEnumKey, triggerAsync, panel)
+    if not rawEnumKey or rawEnumKey == "" then return nil, nil end
+    ensureStaticEnums()
+
+    local resolvedKey = rawEnumKey
+    if strsub(resolvedKey, -1) == "_" then
+        resolvedKey = strsub(resolvedKey, 1, -2)
+    end
+
+    local tab = rawget(g_enums, resolvedKey)
+    if tab ~= nil and next(tab) ~= nil then
+        return tab, resolvedKey
+    end
+
+    if triggerAsync and g_enumsNeedRefresh and tbug.isDynamicEnumsEnabled() then
+        tbug.requestDynamicEnumsForPanel(panel)
+    end
+    return nil, resolvedKey
+end
+
+function tbug.getSortedEnumContextMenuEntries(resolvedEnumKey)
+    if not resolvedEnumKey or resolvedEnumKey == "" then return nil end
+    if enumsContextMenuCache[resolvedEnumKey] ~= nil then
+        return enumsContextMenuCache[resolvedEnumKey]
+    end
+    local tab = rawget(g_enums, resolvedEnumKey)
+    if tab == nil or next(tab) == nil then return nil end
+
+    local list = {}
+    for enumVal, enumName in zo_insecureNext, tab do
+        if type(enumName) == stringType then
+            list[#list + 1] = { enumValue = enumVal, enumName = enumName }
+        end
+    end
+    table.sort(list, function(a, b) return a.enumName < b.enumName end)
+    enumsContextMenuCache[resolvedEnumKey] = list
+    return list
+end
 
 function tbug.glookup(obj)
-    if g_needRefresh and not g_refreshRunning then
-        doRefresh()
+    if g_objectsNeedRefresh and not g_objectsRefreshRunning then
+        doRefreshObjects()
     end
     return g_objects[obj]
 end
 
-function tbug.glookupEnum(prefix)
-    if g_needRefresh and not g_refreshRunning then
-        doRefresh()
-    end
-    return g_enums[prefix]
+function tbug.glookupEnum(prefix, panel)
+    local tab = tbug.resolveEnumTable(prefix, true, panel)
+    return tab or g_enums[prefix]
 end
 
 function tbug.glookupRefresh(now)
+    g_objectsNeedRefresh = true
+    g_enumsNeedRefresh = true
+    ZO_ClearTable(enumsContextMenuCache)
     if now then
-        doRefresh()
-    else
-        g_needRefresh = true
+        doRefreshObjects()
+        if tbug.isDynamicEnumsEnabled() then
+            doRefreshEnums()
+        end
     end
 end
+

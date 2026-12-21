@@ -81,34 +81,25 @@ local function getSpecialInspectorRightKeyValue(key, value, row, data)
 end
 
 
-local function getSpecialInspectorKeyConstant(key, value, row, data)
+local function getSpecialInspectorKeyConstant(selfPanel, key, value, row, data)
     local enumNameForConstants = keyToSpecialEnum[key]
     if not enumNameForConstants then return getSpecialInspectorRightKeyValue(key, value, row, data) end
 
-    local enumNameForConstantsWithoutUnderscoreSuffix = enumNameForConstants
-    if strsub(enumNameForConstants, -1) == "_" then
-        enumNameForConstantsWithoutUnderscoreSuffix = strsub(enumNameForConstants, 1, -2) --remove _ at the end
-    end
---d(">enumNameForConstantsWithoutUnderscoreSuffix: " ..tos(enumNameForConstantsWithoutUnderscoreSuffix))
-    local enumsForConstants = enums[enumNameForConstantsWithoutUnderscoreSuffix]
+    local enumsForConstants = tbug.resolveEnumTable(enumNameForConstants, true, selfPanel)
     if not enumsForConstants then return end
-    --Get the prefix of the enum to check in table tbug.tmpGroups
-    local constantStr = enumsForConstants[value]
-    return constantStr
+    return enumsForConstants[value]
 end
 
 
-local function searchSpecialTabTitleStringPatternAndGetEnum(str, key)
+local function searchSpecialTabTitleStringPatternAndGetEnum(selfPanel, str, key)
     for _, patternData in ipairs(specialTabTitleCleanAtInspectorLists) do
         local stringPattern = patternData.pattern
         local enumsToUse = patternData.enum
         local stringToSearch = tostring(str)
         if strfind(stringToSearch, stringPattern) ~= nil then
---d(">>found: " .. tos(stringPattern) .. ", enumsToUse: " ..tos(enumsToUse))
-            local enumsForConstants = enums[enumsToUse]
+            local enumsForConstants = tbug.resolveEnumTable(enumsToUse, true, selfPanel)
             if enumsForConstants ~= nil then
                 local constantStr = enumsForConstants[key]
---d(">>>constantStr: " .. tos(constantStr))
                 if constantStr ~= nil then
                     return constantStr
                 end
@@ -119,24 +110,11 @@ local function searchSpecialTabTitleStringPatternAndGetEnum(str, key)
 end
 
 local function getSpecialTabTitleCleanAtInspectorKeyConstant(selfPanel, k, v, row, data)
-    --[[
-    local activeTab = selfPanel.inspector.activeTab --todo bug 20240617 returns the "old active tab" at the inspector, not the one we currently switch to!!!
-    if not activeTab then return end
-    local tabTitleClean = activeTab.titleClean
-    if tabTitleClean == nil or tabTitleClean == "" then return end
-d(">getSpecialTabTitleCleanAtInspectorKeyConstant - tabTitleClean: " ..tos(tabTitleClean))
-
-    local constantStr = searchSpecialTabTitleStringPatternAndGetEnum(tabTitleClean, k)
-    if constantStr ~= nil then return constantStr end
-    ]]
-    --Actual tab was maybe the "last one" as code here was run before the new got updated
-    --So check the saved data of last clicked row
     local lastRowClickedDataOfTableInspector = getLastRowClickedData(tableType)
     if lastRowClickedDataOfTableInspector ~= nil and lastRowClickedDataOfTableInspector.data ~= nil then
         local clickedKey = lastRowClickedDataOfTableInspector.data.key
---d(">getSpecialTabTitleCleanAtInspectorKeyConstant - clickedKey: " ..tos(clickedKey))
         if clickedKey ~= nil and clickedKey ~= "" then
-            local constantStr = searchSpecialTabTitleStringPatternAndGetEnum(clickedKey, k)
+            local constantStr = searchSpecialTabTitleStringPatternAndGetEnum(selfPanel, clickedKey, k)
             if constantStr ~= nil then return constantStr end
         end
     end
@@ -588,7 +566,7 @@ function TableInspectorPanel:initScrollList(control)
 
         --Special String key -> Add right key info?
         if not isKeyRightUsed and row.cKeyRight and isSpecialInspectorKey[k] then
-            local keyRightText = getSpecialInspectorKeyConstant(k, v, row, data)
+            local keyRightText = getSpecialInspectorKeyConstant(self, k, v, row, data)
             if keyRightText ~= nil and keyRightText ~= "" then
                 setupValue(row.cKeyRight, type(keyRightText), keyRightText, true)
                 isKeyRightUsed = true
@@ -731,7 +709,8 @@ function TableInspectorPanel:initScrollList(control)
         local tv = type(v)
 
         if tk == numberType then
-            local si = rawget(tbug_glookupEnum("SI"), k)
+            local siEnum = tbug_glookupEnum("SI", self)
+            local si = siEnum and rawget(siEnum, k)
             row.cKeyLeft:SetText(si or k)
             data[localizationStringKeyText] = si
             if row.cKeyRight then

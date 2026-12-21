@@ -299,7 +299,7 @@ function ControlInspectorPanel:initScrollList(control)
         elseif tv == numberType then
             local enum = prop.enum
             if enum then
-                local nv = tbug_glookupEnum(enum)[v]
+                local nv = tbug_glookupEnum(enum, self)[v]
                 if v ~= nv then
                     setupValue(row.cKeyRight, tv, nv)
                 end

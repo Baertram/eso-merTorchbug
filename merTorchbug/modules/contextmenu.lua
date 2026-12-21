@@ -1525,9 +1525,13 @@ local function buildRowEnumContextMenuEntries(p_self, p_row, p_data, prop, key, 
         return false, canEditValue
     end
 
-    local enumsTab, resolvedEnumKey = tbug.resolveEnumTable(rawEnumKey)
+    local shouldTrigger = tbug.isDynamicEnumsEnabled == nil or tbug.isDynamicEnumsEnabled()
+    local enumsTab, resolvedEnumKey = tbug.resolveEnumTable(rawEnumKey, shouldTrigger, p_self)
     if ZO_IsTableEmpty(enumsTab) or resolvedEnumKey == nil then
         if tbug.isGlookupRunning and tbug.isGlookupRunning() then
+            if tbug.setPendingEnumContextMenu then
+                tbug.setPendingEnumContextMenu(p_self, p_row, p_data, false, nil)
+            end
             AddCustomScrollableMenuEntry("-", noCallbackFunc)
             AddCustomScrollableMenuEntry("ENUMs are loading...", noCallbackFunc, LSM_ENTRY_TYPE_NORMAL, nil, enumLoadingAdditionalData)
             return true, canEditValue
@@ -2541,6 +2545,16 @@ function tbug.ShowTabWindowContextMenu(selfCtrl, button, upInside, selfInspector
 				})
 			end
             AddCustomScrollableSubMenuEntry("Font & size" , settingsFontSubmenu)
+
+            AddCustomScrollableMenuCheckbox("Build dynamic ENUMs from _G", function(comboBox, itemName, item, checked)
+                tbug.savedVars.enableDynamicEnums = checked
+                if checked and tbug.requestDynamicEnumsForPanel then
+                    local activePanel = selfInspector.activeTab and selfInspector.activeTab.panel
+                    tbug.requestDynamicEnumsForPanel(activePanel)
+                end
+            end, function() return tbug.savedVars.enableDynamicEnums end, {
+                tooltip = "Automatically scan _G constants on demand to resolve dynamic ENUM names in inspector rows and context menus.\n\nDisable on consoles or low-memory setups to use only fast built-in base ENUMs.",
+            })
             -- -^-  SETTINGS MENU at GLOBAL INSPECTOR                                                               -^-
         end
         ----------------------------------------------------------------------------------------------------------------
