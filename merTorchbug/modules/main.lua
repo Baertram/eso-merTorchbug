@@ -343,10 +343,16 @@ local function cleanTitle(titleText)
         --titleText = titleText:match('^%[?M?O?C?_?%d*%]?%s?(.*)')
         titleText = titleText:match(titleMocTemplatePattern)
     end
+    --Strip ESOUI color tags first so meta arrows and suffixes clean reliably
+    titleText = (strgsub(titleText, "|c%x%x%x%x%x%x%x%x", ""))
+    titleText = (strgsub(titleText, "|c%x%x%x%x%x%x", ""))
+    titleText = (strgsub(titleText, "|r", ""))
     --Remove any inheritance info of classes -> metaindices
     titleText = (strgsub(titleText, title2ChatCleanUpIndex, ''))
     --Remove »Child:
     titleText = (strgsub(titleText, title2ChatCleanUpChild, ''))
+    --Convert meta-table delegation arrow » into real Lua dot access
+    titleText = (strgsub(titleText, "»", "."))
     --Remove suffix "colored table or userdata" like " <|c86bff9table: 0000020E4A8004F0|r|r>"
     return (strgsub(titleText, title2ChatCleanUpTableAndColor, ''))
 end

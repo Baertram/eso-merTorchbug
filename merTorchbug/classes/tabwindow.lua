@@ -177,6 +177,8 @@ local function buildTabTitleOrTooltip(tabControl, keyText, isGeneratingTitle)
                     local breadCrumbsStr
                     local breadCrumbParts = {}
                     --d(">#breadCrumbs: " ..tos(#breadCrumbs))
+                    local metaArrowColored = (typeColors["event"] and typeColors["event"]:Colorize("»")) or "»"
+                    local pendingMetaArrow = false
                     local lastBreadCrumbData
                     for breadCrumbsIndex, breadCrumbData in ipairs(breadCrumbs) do
                         local breadCrumbPartStr, isTableIndex, isChild
@@ -184,84 +186,85 @@ local function buildTabTitleOrTooltip(tabControl, keyText, isGeneratingTitle)
                         isChild = false
 
                         if breadCrumbData ~= nil then
-                            breadCrumbPartStr = ""
-
-                            --From function ControlInspectorPanel:onRowClicked -> data.childName is passed on to the inspector -> then the panel -> and from there to the tabControl created
-                            local childName = breadCrumbData.childName
-                            isChild = (childName ~= nil and true) or false
-
-                            --titleClean should contain the tab#s title without any trailing [] (tableType indicator)
-                            if breadCrumbData.titleClean ~= nil then
-                                if tbug.doDebug then tbug._lastBreadCrumbData = lastBreadCrumbData end
-
-                                local clickedDataTitleClean = (isChild == true and childName) or breadCrumbData.titleClean
-                                local clickedDataTitleCleanNumber = ton(breadCrumbData.titleClean)
-
-                                --The breadCrumb entry before the current one is known?
-
-                                --Using the referenced breadCrumbData._tabControl will fail if it get's closed! Values will be added to the breadcrumbs directly instead.
-                                --local lastBreadCrumbDataTabControl = (lastBreadCrumbData ~= nil and lastBreadCrumbData._tabControl) or nil
-                                if lastBreadCrumbData ~= nil then
-                                    local subjectOfLastBreadCrumbTabControl = lastBreadCrumbData.subject
-                                    local pKeyStrOfLastBreadCrumbTabControl = lastBreadCrumbData.pKeyStr
-
-                                    --Was the breadcrumb subject before a table?
-                                    -->And the current breadCrumb is just a number -> Then we assume it's a table "index"
-                                    if ( not isChild and (
-                                            ( (subjectOfLastBreadCrumbTabControl ~= nil and type(subjectOfLastBreadCrumbTabControl) == tableType)
-                                                    or (pKeyStrOfLastBreadCrumbTabControl ~= nil and endsWith(pKeyStrOfLastBreadCrumbTabControl, "[]")) )
-                                                    and type(clickedDataTitleCleanNumber) == numberType )
-                                    ) then
-                                        breadCrumbPartStr = "[" .. clickedDataTitleClean .. "]"
-                                        isTableIndex      = true
-                                    else
-                                        breadCrumbPartStr = clickedDataTitleClean
-                                    end
-
-                                else
-                                    --1st breadcrumb still uses the numberType of the MOC control as titleClean variable
-                                    -->Update it to the name of the control now too
-                                    if isMOC == true then
-                                        breadCrumbData.titleClean = tabTitleClean
-                                        breadCrumbPartStr = (isChild == true and childName) or tabTitleClean
-                                    else
-                                        breadCrumbPartStr = clickedDataTitleClean
-                                    end
-                                end
-
-                                --Backup data: Generate title by help of the other provided data
-                            elseif breadCrumbData.pKeyStr ~= nil then
-                                breadCrumbPartStr = breadCrumbData.pKeyStr
-                            elseif breadCrumbData.controlName ~= nil then
-                                breadCrumbPartStr = breadCrumbData.controlName
-                            elseif breadCrumbData.subjectName ~= nil then
-                                breadCrumbPartStr = breadCrumbData.subjectName
-                            end
-                        end
-
-                        --We have build a partial string to add to the total title?
-                        -->Add it now
-                        if breadCrumbPartStr ~= nil then
-                            if #breadCrumbParts == 0 then
-                                breadCrumbParts[#breadCrumbParts + 1] = breadCrumbPartStr
+                            local isMetaIndex = (breadCrumbData.isMetaIndex == true or breadCrumbData.titleClean == "__index") or false
+                            if isMetaIndex and breadCrumbsIndex > 1 then
+                                pendingMetaArrow = true
+                                lastBreadCrumbData = breadCrumbData
                             else
-                                --Part string is no table index
-                                if not isTableIndex then
-                                    --is the part string a child control of another control?
-                                    if isChild == true then
-                                        breadCrumbParts[#breadCrumbParts + 1] = " »Child: "
+                                breadCrumbPartStr = ""
+
+                                --From function ControlInspectorPanel:onRowClicked -> data.childName is passed on to the inspector -> then the panel -> and from there to the tabControl created
+                                local childName = breadCrumbData.childName
+                                isChild = (childName ~= nil and true) or false
+
+                                --titleClean should contain the tab#s title without any trailing [] (tableType indicator)
+                                if breadCrumbData.titleClean ~= nil then
+                                    if tbug.doDebug then tbug._lastBreadCrumbData = lastBreadCrumbData end
+
+                                    local clickedDataTitleClean = (isChild == true and childName) or breadCrumbData.titleClean
+                                    local clickedDataTitleCleanStr = tos(clickedDataTitleClean)
+                                    local clickedDataTitleCleanNumber = ton(clickedDataTitleCleanStr)
+                                    local isAlreadyBracketed = (strlen(clickedDataTitleCleanStr) >= 2 and clickedDataTitleCleanStr:sub(1, 1) == "[" and clickedDataTitleCleanStr:sub(-1) == "]") or false
+
+                                    if lastBreadCrumbData ~= nil then
+                                        local subjectOfLastBreadCrumbTabControl = lastBreadCrumbData.subject
+                                        local pKeyStrOfLastBreadCrumbTabControl = lastBreadCrumbData.pKeyStr
+
+                                        if isAlreadyBracketed then
+                                            breadCrumbPartStr = clickedDataTitleCleanStr
+                                            isTableIndex      = true
+                                        elseif ( not isChild and (
+                                                ( (subjectOfLastBreadCrumbTabControl ~= nil and type(subjectOfLastBreadCrumbTabControl) == tableType)
+                                                        or (pKeyStrOfLastBreadCrumbTabControl ~= nil and endsWith(pKeyStrOfLastBreadCrumbTabControl, "[]")) )
+                                                        and type(clickedDataTitleCleanNumber) == numberType )
+                                        ) then
+                                            breadCrumbPartStr = "[" .. clickedDataTitleCleanStr .. "]"
+                                            isTableIndex      = true
+                                        else
+                                            breadCrumbPartStr = clickedDataTitleCleanStr
+                                        end
+
                                     else
-                                        --Part string is not for a child control
-                                        breadCrumbParts[#breadCrumbParts + 1] = "."
+                                        if isMOC == true then
+                                            breadCrumbData.titleClean = tabTitleClean
+                                            breadCrumbPartStr = (isChild == true and childName) or tabTitleClean
+                                        else
+                                            breadCrumbPartStr = clickedDataTitleCleanStr
+                                        end
                                     end
+
+                                    --Backup data: Generate title by help of the other provided data
+                                elseif breadCrumbData.pKeyStr ~= nil then
+                                    breadCrumbPartStr = breadCrumbData.pKeyStr
+                                elseif breadCrumbData.controlName ~= nil then
+                                    breadCrumbPartStr = breadCrumbData.controlName
+                                elseif breadCrumbData.subjectName ~= nil then
+                                    breadCrumbPartStr = breadCrumbData.subjectName
                                 end
-                                --Is the part string added for a table's index?
-                                breadCrumbParts[#breadCrumbParts + 1] = breadCrumbPartStr
+
+                                if breadCrumbPartStr ~= nil then
+                                    if #breadCrumbParts == 0 then
+                                        breadCrumbParts[#breadCrumbParts + 1] = breadCrumbPartStr
+                                    else
+                                        if isChild == true then
+                                            breadCrumbParts[#breadCrumbParts + 1] = " »Child: "
+                                        elseif pendingMetaArrow == true then
+                                            breadCrumbParts[#breadCrumbParts + 1] = metaArrowColored
+                                        elseif not isTableIndex then
+                                            breadCrumbParts[#breadCrumbParts + 1] = "."
+                                        end
+                                        breadCrumbParts[#breadCrumbParts + 1] = breadCrumbPartStr
+                                    end
+                                    pendingMetaArrow = false
+                                end
+                                lastBreadCrumbData = breadCrumbData
                             end
                         end
-                        --Save the last braedCrumbData for next loop
-                        lastBreadCrumbData = breadCrumbData
                     end --end: for .. in (breadCrumbs) do
+
+                    if pendingMetaArrow == true then
+                        breadCrumbParts[#breadCrumbParts + 1] = metaArrowColored .. "__index"
+                    end
 
                     if #breadCrumbParts > 0 then
                         breadCrumbsStr = tcon(breadCrumbParts)

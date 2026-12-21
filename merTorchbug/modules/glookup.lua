@@ -439,7 +439,7 @@ local function isLibraryGlobal(name, valueType)
     return false
 end
 
-local function doRefreshObjects(triggerObj)
+local function doRefreshObjects(triggerObj, subject, parentSubject, propKey)
     if not g_objectsNeedRefresh or g_objectsRefreshRunning then return end
     g_objectsRefreshRunning = true
     local startMs = tbug.logLookupTiming and GetGameTimeMilliseconds() or nil
@@ -475,7 +475,42 @@ local function doRefreshObjects(triggerObj)
     g_objectsNeedRefresh = false
     g_objectsRefreshRunning = false
     if startMs then
-        df("[TBUG] FULL _G Objects scan finished after %ims (triggered by %s)", GetGameTimeMilliseconds() - startMs, tos(triggerObj))
+        local function resolveContainerName(container)
+            if container == nil then return nil end
+            local foundName = g_objects[container]
+            if type(foundName) == stringType and foundName ~= "" then
+                return foundName
+            end
+            if type(container) == userDataType and type(container.GetName) == functionType then
+                local ctrlName = container:GetName()
+                if type(ctrlName) == stringType and ctrlName ~= "" then
+                    return ctrlName
+                end
+            end
+            return nil
+        end
+
+        local subjectName = resolveContainerName(subject)
+        local parentName = resolveContainerName(parentSubject)
+        local containerLabel = subjectName or parentName
+        if subjectName and parentName and subjectName ~= parentName then
+            containerLabel = parentName .. " -> " .. subjectName
+        end
+
+        local triggerLabel
+        if containerLabel and propKey ~= nil then
+            triggerLabel = string.format("'%s', %s", tos(containerLabel), tos(propKey))
+        elseif propKey ~= nil then
+            triggerLabel = string.format("%s (%s)", tos(propKey), tos(triggerObj))
+        else
+            local resolvedTrigger = triggerObj ~= nil and g_objects[triggerObj] or nil
+            if type(resolvedTrigger) == stringType and resolvedTrigger ~= "" then
+                triggerLabel = resolvedTrigger .. " (" .. tos(triggerObj) .. ")"
+            else
+                triggerLabel = tos(triggerObj)
+            end
+        end
+        df("[TBUG] FULL _G Objects scan finished after %ims (triggered by %s)", GetGameTimeMilliseconds() - startMs, triggerLabel)
     end
 end
 
@@ -771,7 +806,7 @@ function tbug.getSortedEnumContextMenuEntries(resolvedEnumKey)
     return list
 end
 
-function tbug.glookup(obj)
+function tbug.glookup(obj, subject, parentSubject, propKey)
     if obj == nil then
         return nil
     end
@@ -787,7 +822,7 @@ function tbug.glookup(obj)
         end
     end
     if g_objectsNeedRefresh and not g_objectsRefreshRunning then
-        doRefreshObjects(obj)
+        doRefreshObjects(obj, subject, parentSubject, propKey)
     end
     return g_objects[obj]
 end

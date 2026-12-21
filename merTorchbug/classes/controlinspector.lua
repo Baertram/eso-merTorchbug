@@ -256,9 +256,9 @@ function ControlInspectorPanel:initScrollList(control)
         cell:SetText(tos(val))
     end
 
-    local function setupValueLookup(cell, typ, val)
+    local function setupValueLookup(cell, typ, val, propKey)
         cell:SetColor(typeColors[typ]:UnpackRGBA())
-        local name = tbug_glookup(val)
+        local name = tbug_glookup(val, self.subject, self._parentSubject, propKey)
         if name then
             cell:SetText(strformat("%s: %s", typ, name))
         else
@@ -312,9 +312,9 @@ function ControlInspectorPanel:initScrollList(control)
                 setupValue(row.cVal, tv, getControlName(v))
                 return
             end
-            setupValueLookup(row.cVal, tv, v)
+            setupValueLookup(row.cVal, tv, v, k)
         else
-            setupValueLookup(row.cVal, tv, v)
+            setupValueLookup(row.cVal, tv, v, k)
         end
     end
 
@@ -376,11 +376,8 @@ function ControlInspectorPanel:onRowClicked(row, data, mouseButton, ctrl, alt, s
 --d(">parentName name: " ..tos(parentName))
                     local ms, me = name:find(parentName, 1, true)
                     if ms == 1 and me < #name then
-                        -- take only the part after the parent's name
-                        title = name:sub(me + 1)
-                        data.childName = name
-                    else
-                        title = name
+                        -- take only the part after the parent's name for breadcrumbs, keep full name for tab title
+                        data.childName = name:sub(me + 1)
                     end
                     title = name
                 end

@@ -426,9 +426,9 @@ function TableInspectorPanel:initScrollList(control)
         cell:SetText(tos(val))
     end
 
-    local function setupValueLookup(cell, typ, val, row)
+    local function setupValueLookup(cell, typ, val, row, propKey)
         cell:SetColor(typeColors[typ]:UnpackRGBA())
-        local name = tbug_glookup(val)
+        local name = tbug_glookup(val, self.subject, self._parentSubject, propKey)
         if name then
             cell:SetText(strformat("%s: %s", typ, name))
         else
@@ -535,14 +535,14 @@ function TableInspectorPanel:initScrollList(control)
                 end
                 setupValue(row.cVal, tv, getControlName(v))
             else
-                setupValueLookup(row.cVal, tv, v)
+                setupValueLookup(row.cVal, tv, v, row, k)
             end
         else
             local rowTypeId = data.dataEntry and data.dataEntry.typeId
             if rowTypeId == RT.SAVEDVARIABLES_TABLE then
                 setupValue(row.cVal, tv, v) --no ENUM lookup done!
             else
-                setupValueLookup(row.cVal, tv, v, row)
+                setupValueLookup(row.cVal, tv, v, row, k)
             end
 
             if rawequal(v, self.subject) then
@@ -911,10 +911,17 @@ function TableInspectorPanel:onRowClicked(row, data, mouseButton, ctrl, alt, shi
 
             tbug.setLastRowClickedData(tableType, self, row, data)
             if not shift and self.inspector.openTabFor then
+                local key = data.key
+                local tabTitle = tos(key)
+                if type(key) == stringType and key ~= "__index" and not string.match(key, "^[%a_][%w_]*$") then
+                    tabTitle = strformat("[%q]", key)
+                elseif type(key) == numberType then
+                    tabTitle = strformat("[%d]", key)
+                end
                 local winTitle = self:BuildWindowTitleForTableKey(data)
                 local useInspectorTitel = (winTitle ~= nil and winTitle ~= "" and true) or false
---d(">inspector.openTabFor-winTitle: " ..tos(winTitle) .. ", useInspectorTitel: " ..tos(useInspectorTitel))
-                self.inspector:openTabFor(valueToInspect, tos(data.key), winTitle, useInspectorTitel, data, nil, true)
+                --d(">inspector.openTabFor-winTitle: " ..tos(winTitle) .. ", useInspectorTitel: " ..tos(useInspectorTitel))
+                self.inspector:openTabFor(valueToInspect, tabTitle, winTitle, useInspectorTitel, data, nil, true)
             else
                 local winTitle = self:BuildWindowTitleForTableKey(data)
                 if (winTitle == nil or winTitle == "") and isFunctionCallWithParentSubject == true and parentSubjectNameGiven then

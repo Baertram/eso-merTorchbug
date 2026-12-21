@@ -2318,18 +2318,21 @@ function tbug.ShowTabWindowContextMenu(selfCtrl, button, upInside, selfInspector
         end
         AddCustomScrollableSubMenuEntry("DrawLayer", drawLayerSubMenu)
 
-        --Add copy RAW title bar
+        --Add copy DISPLAYED & CLEAN Lua path title bar
         local titleBar = selfInspector.title
         if titleBar and titleBar.GetText then
             local titleText = titleBar:GetText()
             if titleText ~= "" then
+                local titleTextDisplayed = (strgsub(titleText, "|c%x%x%x%x%x%x%x%x", ""))
+                titleTextDisplayed = (strgsub(titleTextDisplayed, "|c%x%x%x%x%x%x", ""))
+                titleTextDisplayed = (strgsub(titleTextDisplayed, "|r", ""))
                 AddCustomScrollableMenuEntry("-", noCallbackFunc, LSM_ENTRY_TYPE_NORMAL, nil, nil, nil, nil, nil)
-                AddCustomScrollableMenuEntry("Copy RAW title to chat", function()
-                    StartChatInput(titleText, CHAT_CHANNEL_SAY, nil)
+                AddCustomScrollableMenuEntry("Copy DISPLAYED title to chat", function()
+                    StartChatInput(titleTextDisplayed, CHAT_CHANNEL_SAY, nil)
                 end, LSM_ENTRY_TYPE_NORMAL)
                 local titleTextClean = cleanTitle(titleText)
-                if titleTextClean ~= titleText then
-                    AddCustomScrollableMenuEntry("Copy CLEAN title to chat", function()
+                if titleTextClean ~= "" and titleTextClean ~= titleTextDisplayed then
+                    AddCustomScrollableMenuEntry("Copy LUA path (clean) to chat", function()
                         StartChatInput(titleTextClean, CHAT_CHANNEL_SAY, nil)
                     end, LSM_ENTRY_TYPE_NORMAL)
                 end

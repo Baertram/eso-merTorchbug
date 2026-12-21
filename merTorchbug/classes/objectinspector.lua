@@ -92,8 +92,11 @@ local function updateTabBreadCrumbs(tabControl, tabControlCurrentlyActive, isMOC
     local pKeyStr =     tabControl.pKeyStr
     local titleClean =  tabControl.titleClean
     local childName =   tabControl.childName
+    local isMetaIndex = (tabControl.isMetaIndex == true or titleClean == "__index") or false
     if useInspectorTitel == true and tabControl.inspectorTitle ~= nil and titleClean ~= tabControl.inspectorTitle then
-        titleClean = tabControl.inspectorTitle
+        if tabControl.breadCrumbs == nil or #tabControl.breadCrumbs == 0 then
+            titleClean = tabControl.inspectorTitle
+        end
     end
 
     local newTabsBreadCrumbData = {
@@ -105,7 +108,8 @@ local function updateTabBreadCrumbs(tabControl, tabControlCurrentlyActive, isMOC
         parentSubjectName = parentSubjectName,
         pKeyStr =           pKeyStr,
         titleClean =        titleClean,
-        childName =         childName
+        childName =         childName,
+        isMetaIndex =       isMetaIndex
     }
 --d(">>>>adding breadCrumbs - newTabsBreadCrumbData")
     tins(tabControl.breadCrumbs, newTabsBreadCrumbData)
@@ -785,6 +789,7 @@ function ObjectInspector:openTabFor(object, title, inspectorTitle, useInspectorT
         tabControl.parentSubject = parentSubject
         tabControl.titleClean = titleClean
         tabControl.inspectorTitle = inspectorTitle
+        tabControl.isMetaIndex = (dataFound and (data.isMetaIndex == true or data.key == "__index")) or (title == "__index") or false
         local childName = (dataFound and data.childName) or nil
         panel.childName = childName
         tabControl.childName = childName
