@@ -10,6 +10,7 @@ local tos = tostring
 local ton = tonumber
 local tins = table.insert
 local trem = table.remove
+local tcon = table.concat
 
 local EM = EVENT_MANAGER
 
@@ -693,22 +694,19 @@ function tbug.cleanScriptHistory()
 
     --Clear duplicatesFound key at scriptHistory
     if not ZO_IsTableEmpty(duplicatesFound) then
-        local keybindsReassignedStr = ""
+        local keybindNumberParts = {}
         local activeScriptKeybinds = getActiveScriptKeybinds()
         for duplicateKey, originalKey in pairs(duplicatesFound) do
             --Check if duplicate key was assigned to any keybind, then move the keybind to the new key now
             for scriptKeybindNumber, scriptKey in pairs(activeScriptKeybinds) do
                 if scriptKey == duplicateKey then
                     tbug.savedVars.scriptKeybinds[scriptKeybindNumber] = originalKey
-                    if keybindsReassignedStr == "" then
-                        keybindsReassignedStr = tos(scriptKeybindNumber)
-                    else
-                        keybindsReassignedStr = keybindsReassignedStr .. "," ..tos(scriptKeybindNumber)
-                    end
+                    keybindNumberParts[#keybindNumberParts + 1] = tos(scriptKeybindNumber)
                 end
             end
             trem(scriptHistory, duplicateKey)
         end
+        local keybindsReassignedStr = tcon(keybindNumberParts, ",")
         --Update the script history UI now if it's currently shown
         refreshScriptHistoryIfShown()
 
@@ -1758,10 +1756,11 @@ tbug._contextMenuLast.canEditValue =  canEditValue
                             }
                     )
 
-                    local searchString = ""
+                    local searchStringParts = {}
                     for i=1, #splitTab - 1, 1 do
-                        searchString = searchString .. splitTab[i] .. constantsSplitSepparator
-                        local searchStringForSubmenu = searchString
+                        searchStringParts[#searchStringParts + 1] = splitTab[i]
+                        searchStringParts[#searchStringParts + 1] = constantsSplitSepparator
+                        local searchStringForSubmenu = tcon(searchStringParts)
                         if not searchValuesAdded[searchStringForSubmenu] then
                             tins(searchSubmenu,
                                     {
@@ -1785,7 +1784,7 @@ tbug._contextMenuLast.canEditValue =  canEditValue
                     )
 
                     local stringLength = strlen(keyStr)
-                    local searchString = ""
+                    local searchStringParts = {}
                     local maxEntries = #upperCaseOffsetsTab
                     for idx, offsetData in ipairs(upperCaseOffsetsTab) do
                         local upperCaseString
@@ -1804,7 +1803,7 @@ tbug._contextMenuLast.canEditValue =  canEditValue
                                     local upperCaseStringWithoutDigits = strsub(upperCaseString, 1, digitsFoundStartPos - 1)
                                     --d(">>>upperCaseStringWithoutDigits: " ..tos(upperCaseStringWithoutDigits))
                                     if upperCaseStringWithoutDigits ~= "" then
-                                        local searchStringWithoutDigits = searchString .. upperCaseStringWithoutDigits
+                                        local searchStringWithoutDigits = tcon(searchStringParts) .. upperCaseStringWithoutDigits
                                         if not searchValuesAdded[searchStringWithoutDigits] then
                                             tins(searchSubmenu,
                                                     {
@@ -1819,13 +1818,13 @@ tbug._contextMenuLast.canEditValue =  canEditValue
                             end
 
                             if upperCaseString ~= nil then
-                                searchString = searchString .. upperCaseString
-                                local searchStringCopy = searchString
-                                --d(">searchString: " ..tos(searchString) .. ", upperCaseString: " ..tos(upperCaseString))
+                                searchStringParts[#searchStringParts + 1] = upperCaseString
+                                local searchStringCopy = tcon(searchStringParts)
+                                --d(">searchString: " ..tos(searchStringCopy) .. ", upperCaseString: " ..tos(upperCaseString))
                                 if not searchValuesAdded[searchStringCopy] then
                                     tins(searchSubmenu,
                                             {
-                                                name =     "Search '" .. searchString .. "'",
+                                                name =     "Search '" .. searchStringCopy .. "'",
                                                 callback =  function() setSearchBoxTextFromContextMenu(p_self, p_row, p_data, searchStringCopy) end,
                                             }
                                     )
