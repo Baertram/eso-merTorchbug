@@ -539,8 +539,8 @@ function TableInspectorPanel:initScrollList(control)
             end
         else
             local rowTypeId = data.dataEntry and data.dataEntry.typeId
-            if rowTypeId == RT.SAVEDVARIABLES_TABLE then
-                setupValue(row.cVal, tv, v) --no ENUM lookup done!
+            if rowTypeId == RT.SAVEDVARIABLES_TABLE or k == "__index" then
+                setupValue(row.cVal, tv, v) --no ENUM or _G object lookup done!
             else
                 setupValueLookup(row.cVal, tv, v, row, k)
             end

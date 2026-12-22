@@ -289,7 +289,9 @@ function ControlInspectorPanel:initScrollList(control)
         setupValue(row.cKeyLeft, tk, k)
         setupValue(row.cKeyRight, tk, "")
 
-        if tv == stringType then
+        if v == nil or tv == "boolean" then
+            setupValue(row.cVal, tv, v)
+        elseif tv == stringType then
             setupValue(row.cVal, tv, strformat("%q", v))
             if prop.isColor and prop.isColor == true then
                 setupValue(row.cKeyRight, nil, "[COLOR EXAMPLE, click to change]")
@@ -313,6 +315,8 @@ function ControlInspectorPanel:initScrollList(control)
                 return
             end
             setupValueLookup(row.cVal, tv, v, k)
+        elseif k == "__index" then
+            setupValue(row.cVal, tv, v)
         else
             setupValueLookup(row.cVal, tv, v, k)
         end
