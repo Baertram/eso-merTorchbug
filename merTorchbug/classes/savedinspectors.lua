@@ -29,6 +29,7 @@ local tbug_checkIfInspectorPanelIsShown = tbug.checkIfInspectorPanelIsShown
 local tbug_isControl = tbug.isControl
 local tbug_getControlName = tbug.getControlName
 local tbug_getRelevantNameForCall = tbug.getRelevantNameForCall
+local tbug_cleanTitle = tbug.CleanTitle
 
 local tbug_slashCommand = tbug.slashCommand
 
@@ -127,6 +128,46 @@ local function loadSavedInspectorsByClick(selfVar, row, data, openAllInSameInspe
     end
 end
 
+local function resolveSavedTabObjectName(tabData)
+    if tabData == nil then return nil end
+    local object = tabData.subject
+    local parentSubject = tabData.parentSubject
+    local isMetaIndex = (tabData.isMetaIndex == true or tabData.titleClean == "__index") or false
+    local name
+
+    if not isMetaIndex and object ~= nil then
+        if tbug_isControl(object) then
+            name = tbug_getControlName(object)
+        else
+            name = tbug_getRelevantNameForCall(object)
+        end
+    end
+
+    if (name == nil or name == "" or name:find("^table: ") or name:find("^userdata: ")) and parentSubject ~= nil and not isMetaIndex then
+        if tbug_isControl(parentSubject) then
+            name = tbug_getControlName(parentSubject)
+        else
+            name = tbug_getRelevantNameForCall(parentSubject)
+        end
+    end
+
+    if name == nil or name == "" or name:find("^table: ") or name:find("^userdata: ") then
+        local rawTitle = tabData.breadCrumbsStr or tabData.titleText
+        if rawTitle ~= nil and rawTitle ~= "" then
+            tbug_cleanTitle = tbug_cleanTitle or tbug.CleanTitle
+            local cleaned = tbug_cleanTitle(rawTitle)
+            if cleaned ~= nil and cleaned ~= "" and not cleaned:find("^table: ") and not cleaned:find("^userdata: ") then
+                name = cleaned
+            end
+        end
+    end
+
+    if name ~= nil and name ~= "" and (name:find("^table: ") or name:find("^userdata: ")) then
+        return nil
+    end
+    return name
+end
+
 --Get opened inspectors and their subjects
 function tbug.getCurrentInspectorsAndSubjects()
     local subjectNamesTable
@@ -135,74 +176,43 @@ function tbug.getCurrentInspectorsAndSubjects()
     local windowCounter = 0
     local tabsCounter = 0
 
-    local firstInspector = tbug.firstInspector
-    if firstInspector ~= nil then
---d(">firstInspector")
-        local subjectsTable = firstInspector:GetAllTabSubjects()
-        if not ZO_IsTableEmpty(subjectsTable) then
-            windowCounter = windowCounter + 1 -- = 1
-            subjectNamesTable = { [windowCounter] = {} }
-            for idx, object in ipairs(subjectsTable) do
-                local name
-                if tbug_isControl(object) then
-                    name = tbug_getControlName(object)
-                else
-                    name = tbug_getRelevantNameForCall(object)
-                end
-                --No "name" determined? What to do then?
-                --[[
-                if name == nil then
+    local function collectInspectorWindowTabs(inspectorWindow)
+        if inspectorWindow == nil or inspectorWindow.control == nil or inspectorWindow.control:IsHidden() then
+            return
+        end
+        local allTabs = inspectorWindow:GetAllTabs()
+        if ZO_IsTableEmpty(allTabs) then return end
 
-                end
-                ]]
-
---d(">idx: " ..tos(idx) .. ", name: " ..tos(name))
-                if name ~= nil and name ~= "" then
-                    tins(subjectNamesTable[windowCounter],  {
-                        window  =   windowCounter,
-                        name    =   name,
-                    })
-                    tabsCounter = tabsCounter + 1
-                end
+        local windowEntries = {}
+        for _, tabData in ipairs(allTabs) do
+            local name = resolveSavedTabObjectName(tabData)
+            if name ~= nil and name ~= "" then
+                tins(windowEntries, {
+                    window = windowCounter + 1,
+                    name   = name,
+                })
+                tabsCounter = tabsCounter + 1
             end
         end
+
+        if #windowEntries > 0 then
+            windowCounter = windowCounter + 1
+            subjectNamesTable = subjectNamesTable or {}
+            subjectNamesTable[windowCounter] = windowEntries
+        end
+    end
+
+    local firstInspector = tbug.firstInspector
+    if firstInspector ~= nil then
+        collectInspectorWindowTabs(firstInspector)
     end
 
     local inspectorWindows = tbug.inspectorWindows
     if inspectorWindows ~= nil and #inspectorWindows > 0 then
-        for windowIdx, windowData in ipairs(inspectorWindows) do
---d(">inspectorWindows " ..tos(windowIdx))
+        for _, windowData in ipairs(inspectorWindows) do
             if (globalInspector == nil or (windowData ~= globalInspector))
-             and (firstInspector == nil or (windowData ~= firstInspector)) then
-                local subjectsTable = windowData:GetAllTabSubjects()
-                if not ZO_IsTableEmpty(subjectsTable) then
-                    windowCounter = windowCounter + 1 -- either 1 or 2, 3, 4, ...
-
-                    --local windowName = windowData.control:GetName()
---d(">windowName: " ..tos(windowName))
-                    --local windowNr = windowName:match('%d+') or windowIdx
-                    --windowNr = tonumber(windowNr)
-                    subjectNamesTable = subjectNamesTable or {}
-                    subjectNamesTable[windowCounter] = {}
-
-                    for idx, object in ipairs(subjectsTable) do
-                        local name
-                        if tbug_isControl(object) then
-                            name = tbug_getControlName(object)
-                        else
-                            name = tbug_getRelevantNameForCall(object)
-                        end
---d(">>windowNr: " .. tos(windowNr) ..", idx: " ..tos(idx) .. ", name: " ..tos(name))
-                        if name ~= nil and name ~= "" then
-                            tins(subjectNamesTable[windowCounter],  {
-                                window  =   windowCounter,
-                                --windowOpenedAsSaved = windowNr
-                                name    =   name,
-                                tabsCounter = tabsCounter + 1
-                            })
-                        end
-                    end
-                end
+                    and (firstInspector == nil or (windowData ~= firstInspector)) then
+                collectInspectorWindowTabs(windowData)
             end
         end
     end

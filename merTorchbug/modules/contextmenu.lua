@@ -2267,6 +2267,7 @@ end
 
 function tbug.ShowTabWindowContextMenu(selfCtrl, button, upInside, selfInspector)
     setDrawLevel = setDrawLevel or tbug.SetDrawLevel
+    cleanTitle = cleanTitle or tbug.CleanTitle
     --Context menu at headline torchbug icon
     if LibScrollableMenu then
         local toggleSizeButton = selfInspector.toggleSizeButton

@@ -347,14 +347,17 @@ local function cleanTitle(titleText)
     titleText = (strgsub(titleText, "|c%x%x%x%x%x%x%x%x", ""))
     titleText = (strgsub(titleText, "|c%x%x%x%x%x%x", ""))
     titleText = (strgsub(titleText, "|r", ""))
-    --Remove any inheritance info of classes -> metaindices
-    titleText = (strgsub(titleText, title2ChatCleanUpIndex, ''))
-    --Remove »Child:
-    titleText = (strgsub(titleText, title2ChatCleanUpChild, ''))
+    --Remove »Child: including any leading whitespace so child control names concatenate cleanly
+    titleText = (strgsub(titleText, '%s?»Child%:%s*', ''))
     --Convert meta-table delegation arrow » into real Lua dot access
     titleText = (strgsub(titleText, "»", "."))
+    --Remove any inheritance info of classes -> metaindices
+    titleText = (strgsub(titleText, title2ChatCleanUpIndex, ''))
     --Remove suffix "colored table or userdata" like " <|c86bff9table: 0000020E4A8004F0|r|r>"
-    return (strgsub(titleText, title2ChatCleanUpTableAndColor, ''))
+    titleText = (strgsub(titleText, title2ChatCleanUpTableAndColor, ''))
+    --Remove trailing " - AliasName" suffix appended by breadcrumb title builder
+    titleText = (strgsub(titleText, '%s+%-%s+.*$', ''))
+    return zo_strtrim(titleText)
 end
 tbug.CleanTitle = cleanTitle
 
@@ -2365,10 +2368,10 @@ local function slashCommands()
     SLASH_COMMANDS["/tbuge"]    = tbug_slashCommandEvents
 
     --Show the SavedVariables tab at the torchbug UI
-    if SLASH_COMMANDS["/tbsv"]  == nil then
-        SLASH_COMMANDS["/tbsv"]  = tbug_slashCommandSavedVariables
+    if SLASH_COMMANDS["/tbsav"]  == nil then
+        SLASH_COMMANDS["/tbsav"]  = tbug_slashCommandSavedVariables
     end
-    SLASH_COMMANDS["/tbugsv"]    = tbug_slashCommandSavedVariables
+    SLASH_COMMANDS["/tbugsav"]    = tbug_slashCommandSavedVariables
 
     --Show the AddOns tab at the torchbug UI
     if SLASH_COMMANDS["/tba"] == nil then
